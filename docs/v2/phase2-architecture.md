@@ -91,11 +91,11 @@ uploads can be scanned and removed from the same page.
 
 ## 5. Testing
 
-- Database suite (`tests/database/run.sh`): **24/24** — Phase 1 checks
+- Database suite (`tests/database/run.sh`): **26/26** — Phase 1 checks
   plus the friends scenario (usernames, search gating, request
   lifecycle incl. third-party/sender response denial, block severance,
   all-friends vs selected-friend reads, unfriend revocation, avatars
-  bucket, reservation refresh) and the S6 check (users cannot execute
+  bucket, reservation refresh, account-deletion cascade) and the S6 check (users cannot execute
   `expire_stale_reservations()` directly; internal sweep intact).
 - Frontend: 25 cloud unit/service tests (adapter, username rules, upload
   queue reducer, XHR orchestration incl. reserve-release-on-failure,
@@ -103,7 +103,7 @@ uploads can be scanned and removed from the same page.
   oversize-before-reserve, signed-URL cache/minting incl. revoked
   mint denial), 3 auth UI tests (session/profile loading, route guard
   redirect/allow).
-- Regression: full `npm test` (**111** tests incl. untouched V1 suites),
+- Regression: full `npm test` (**115** tests incl. untouched V1 suites),
   `typecheck`, production `build` — all pass.
 
 ## 6. Not done / deliberate limits

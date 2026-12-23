@@ -16,3 +16,13 @@ tests/database/last-run.json
 tests/database/.venv/
 __pycache__/
 !.env.example
+
+src-tauri/target/
+
+src-tauri/gen/
+
+android/local.properties
+
+*.keystore
+
+key.properties
