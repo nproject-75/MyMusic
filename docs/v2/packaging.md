@@ -13,14 +13,17 @@ PWA build remains the primary target; shells add no app logic.
 
 - **CI (preferred):** Actions → *Desktop & Android build* → Run workflow
   (or push a `v*` tag). Jobs: Tauri on `windows-latest` + `ubuntu-22.04`,
-  Capacitor on `ubuntu-latest` (JDK 17, Android SDK 36 —
+  Capacitor on `ubuntu-latest` (**JDK 21** — Capacitor 8's Android
+  library targets Java 21 bytecode; JDK 17 fails `assembleDebug` —
+  Android SDK 36 —
   `platforms;android-36`, `build-tools;36.0.0`, matching
   `android/variables.gradle`). Artifacts upload per job.
-  *Status note:* this sandbox has no Rust/Java toolchain, so the first
-  CI dispatch is also the first real compile of `src-tauri/` and the
-  Gradle build — treat its log as the verification step. Local checks
-  done here: Tauri icons generated from `public/icons/icon-512.png`,
-  `cap sync` succeeded, configs parse.
+  *Status note:* first real dispatch (run 51398249456, diagnostic tag):
+  **Tauri Windows + Linux builds and artifact uploads passed**;
+  Android failed at *Assemble debug APK* because the workflow pinned
+  JDK 17 while Capacitor 8 targets Java 21 — fixed to JDK 21
+  (see the workflow comment). Local checks here: Tauri icons generated
+  from `public/icons/icon-512.png`, `cap sync` succeeded, configs parse.
 - **Local desktop:** `npm run tauri dev` / `npm run tauri build`
   (needs Rust + platform WebKitGTK/WebView2 deps).
 - **Local Android:** `npm run cap:sync`, then open `android/` in Android

@@ -92,11 +92,17 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Setup Java 17
+      # Capacitor 8's @capacitor/android library compiles with
+      # sourceCompatibility/targetCompatibility VERSION_21
+      # (node_modules/@capacitor/android/capacitor/build.gradle), so the
+      # Gradle build needs JDK 21 — with JDK 17 the "Assemble debug APK"
+      # step fails compiling :capacitor-android ("invalid source release: 21").
+      # Gradle 8.14.3 / AGP 8.13 run fine on JDK 21.
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
 
       - name: Setup Android SDK (platform 36, matching android/variables.gradle)
         uses: android-actions/setup-android@v3
