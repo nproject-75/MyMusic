@@ -29,7 +29,17 @@ interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  /** True between a PASSWORD_RECOVERY event and completing the reset. */
+  passwordRecovery: boolean;
+  /** Sends the recovery email (link lands on /update-password). */
+  resetPassword: (email: string) => Promise<void>;
+  /** Sets a new password for the recovery (or signed-in) session. */
+  updatePassword: (newPassword: string) => Promise<void>;
+  /** Deletes the caller's own account via delete_my_account() RPC. */
+  deleteAccount: () => Promise<void>;
 }
+
+export const MIN_PASSWORD_LENGTH = 6;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -52,6 +62,8 @@ interface MinimalAuthClient {
     signUp: (args: unknown) => Promise<{ data: { session: unknown }; error: { message: string } | null }>;
     signInWithPassword: (args: { email: string; password: string }) => Promise<{ error: { message: string } | null }>;
     signOut: () => Promise<{ error: unknown }>;
+    resetPasswordForEmail?: (email: string, opts?: { redirectTo?: string }) => Promise<{ error: { message: string } | null }>;
+    updateUser?: (attrs: { password: string }) => Promise<{ error: { message: string } | null }>;
   };
 }
 
@@ -72,6 +84,7 @@ export function AuthProvider({
   const supabase = clientOverride !== undefined ? clientOverride : getSupabase();
   const configured = clientOverride !== undefined ? supabase !== null : isCloudConfigured;
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [profile, setProfile] = useState<FriendProfile | null>(null);
   const [loading, setLoading] = useState(Boolean(supabase));
   const cloudRef = useRef<CloudClient | null>(cloudClientOverride ?? null);
@@ -113,7 +126,8 @@ export function AuthProvider({
       .catch(() => {
         if (alive) setLoading(false);
       });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
       setUser(session?.user ?? null);
       setLoading(false);
     });
@@ -164,12 +178,69 @@ export function AuthProvider({
     if (!supabase) return;
     await supabase.auth.signOut();
     setUser(null);
+    setPasswordRecovery(false);
+    setProfile(null);
+  }, [supabase]);
+
+  const resetPassword = useCallback(
+    async (email: string) => {
+      if (!supabase) throw new Error('Cloud features are not configured.');
+      if (!supabase.auth.resetPasswordForEmail) throw new Error('Password reset is not available in this build.');
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${origin}/update-password`,
+      });
+      if (error) throw new Error(error.message);
+    },
+    [supabase],
+  );
+
+  const updatePassword = useCallback(
+    async (newPassword: string) => {
+      if (!supabase) throw new Error('Cloud features are not configured.');
+      if (!supabase.auth.updateUser) throw new Error('Password update is not available in this build.');
+      if (newPassword.length < MIN_PASSWORD_LENGTH) {
+        throw new Error(`Password needs at least ${MIN_PASSWORD_LENGTH} characters.`);
+      }
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw new Error(error.message);
+      setPasswordRecovery(false);
+    },
+    [supabase],
+  );
+
+  const deleteAccount = useCallback(async () => {
+    if (!supabase) throw new Error('Cloud features are not configured.');
+    if (!cloudRef.current) {
+      try {
+        const { getCloudClient } = await import('../lib/cloud/client');
+        cloudRef.current = getCloudClient();
+      } catch {
+        cloudRef.current = null;
+      }
+    }
+    if (!cloudRef.current) throw new Error('Cloud features are not configured.');
+    const { error } = await cloudRef.current.rpc('delete_my_account', {});
+    if (error) {
+      throw new Error(
+        error && typeof error === 'object' && 'message' in error
+          ? String((error as { message: unknown }).message)
+          : 'Account could not be deleted.',
+      );
+    }
+    // The auth user is gone server-side; clear the local session too.
+    await supabase.auth.signOut().catch(() => undefined);
+    setUser(null);
+    setPasswordRecovery(false);
     setProfile(null);
   }, [supabase]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ configured, loading, user, profile, signUp, signIn, signOut, refreshProfile }),
-    [configured, loading, user, profile, signUp, signIn, signOut, refreshProfile],
+    () => ({
+      configured, loading, user, profile, signUp, signIn, signOut, refreshProfile,
+      passwordRecovery, resetPassword, updatePassword, deleteAccount,
+    }),
+    [configured, loading, user, profile, signUp, signIn, signOut, refreshProfile, passwordRecovery, resetPassword, updatePassword, deleteAccount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

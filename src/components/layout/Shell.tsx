@@ -17,6 +17,8 @@ import RecentPage from '../../pages/RecentPage';
 import SettingsPage from '../../pages/SettingsPage';
 import LoginPage from '../../pages/LoginPage';
 import SignupPage from '../../pages/SignupPage';
+import ForgotPasswordPage from '../../pages/ForgotPasswordPage';
+import UpdatePasswordPage from '../../pages/UpdatePasswordPage';
 import FriendsPage from '../../pages/FriendsPage';
 import FriendProfilePage from '../../pages/FriendProfilePage';
 import MyUploadsPage from '../../pages/MyUploadsPage';
@@ -133,6 +135,8 @@ export function Shell() {
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/signup" element={<SignupPage />} />
+                <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                <Route path="/update-password" element={<UpdatePasswordPage />} />
                 <Route path="/friends" element={<RequireAuth><FriendsPage /></RequireAuth>} />
                 <Route path="/friends/:userId" element={<RequireAuth><FriendProfilePage /></RequireAuth>} />
                 <Route path="/my-uploads" element={<RequireAuth><MyUploadsPage /></RequireAuth>} />

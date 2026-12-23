@@ -816,6 +816,46 @@ def main() -> int:
 
     check("counter invariants still hold after concurrency rounds", t_counter_invariants)
 
+    def t_account_deletion():
+        # Minimal-design account deletion: self only, counters consistent.
+        jack_id = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        admin.exec(
+            "insert into auth.users (id, email, raw_user_meta_data) values (%s, %s, %s)",
+            (str(jack_id), "jack@example.test", json.dumps({"display_name": "Jack"})),
+        )
+        jack = Actor(uri, "authenticated", jack_id)
+        track_id = uuid.uuid4()
+        make_track(jack, jack_id, track_id, TEN_MIB, "Jack song")
+        # A held (uncommitted) reservation + an avatar object row.
+        held_id = uuid.uuid4()
+        jack.exec("select public.reserve_storage(%s, %s)", (str(held_id), 7 * MIB))
+        jack.exec(
+            "insert into storage.objects (bucket_id, name, owner, metadata) "
+            "values ('avatars', %s, %s, '{}'::jsonb)",
+            (f"{jack_id}/avatar-1.jpg", str(jack_id)),
+        )
+        # Anon / signed-out call must be denied.
+        expect_denied(lambda: actors["anon"].exec("select public.delete_my_account()"),
+                      needle="permission denied", label="anon delete_my_account")
+        provider_before = admin.one("select provider_used_bytes from public.app_config")
+        reserved_before = admin.one("select provider_reserved_bytes from public.app_config")
+        jack.exec("select public.delete_my_account()")
+        # Everything Jack-owned is gone...
+        require(admin.one("select count(*) from auth.users where id = %s", (str(jack_id),)) == 0, "auth user must be deleted")
+        require(admin.one("select count(*) from public.profiles where id = %s", (str(jack_id),)) == 0, "profile must cascade-delete")
+        require(admin.one("select count(*) from public.tracks where id = %s", (str(track_id),)) == 0, "track must cascade-delete")
+        require(admin.one("select count(*) from storage.objects where name like %s", (f"{jack_id}/%",)) == 0, "own storage rows must be removed")
+        # ...counters are handed back (used via track triggers, reserved manually)...
+        require(admin.one("select provider_used_bytes from public.app_config") == provider_before - TEN_MIB,
+                "provider_used_bytes must drop by the deleted track size")
+        require(admin.one("select provider_reserved_bytes from public.app_config") == reserved_before - 7 * MIB,
+                "provider_reserved_bytes must drop by the held reservation size")
+        # ...and nobody else is affected.
+        require(admin.one("select count(*) from public.profiles where id = %s", (str(ALICE),)) == 1, "other users must be untouched")
+
+    check("account deletion: self-delete cascades, counters consistent, others untouched", t_account_deletion)
+    check("counter invariants still hold after account deletion", t_counter_invariants)
+
     pg_version_row = admin_conn.execute("select version()").fetchone()
     pg_version = (pg_version_row[0].split(" on ")[0] if pg_version_row else "unknown")
 

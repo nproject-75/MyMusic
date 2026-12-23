@@ -46,6 +46,11 @@ export default function LoginPage() {
         </button>
       </form>
       <p className="mt-4 text-center text-sm text-dim">
+        <Link to="/forgot-password" className="font-medium text-accent">
+          Forgot your password?
+        </Link>
+      </p>
+      <p className="mt-4 text-center text-sm text-dim">
         No account yet?{' '}
         <Link to="/signup" className="font-medium text-accent">
           Create one

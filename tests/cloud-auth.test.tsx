@@ -1,23 +1,32 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from '../src/state/AuthProvider';
 import { RequireAuth } from '../src/components/cloud/AuthGuards';
+import ForgotPasswordPage from '../src/pages/ForgotPasswordPage';
+import UpdatePasswordPage from '../src/pages/UpdatePasswordPage';
 import type { CloudClient } from '../src/lib/cloud/types';
 
 const user = { id: 'u-1', email: 'a@example.test' };
 
 function fakeAuthClient(signedIn: boolean) {
-  return {
+  const client = {
+    authCallback: null as ((event: string, session: { user: typeof user } | null) => void) | null,
     auth: {
       getSession: async () => ({ data: { session: signedIn ? { user } : null } }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => undefined } } }),
+      onAuthStateChange: (cb: (event: string, session: { user: typeof user } | null) => void) => {
+        client.authCallback = cb;
+        return { data: { subscription: { unsubscribe: () => undefined } } };
+      },
       signUp: vi.fn(async () => ({ data: { session: { user } }, error: null })),
       signInWithPassword: vi.fn(async () => ({ error: null })),
       signOut: vi.fn(async () => ({ error: null })),
+      resetPasswordForEmail: vi.fn(async () => ({ error: null })),
+      updateUser: vi.fn(async () => ({ error: null })),
     },
   };
+  return client;
 }
 
 function fakeCloudClient(): CloudClient {
@@ -103,5 +112,53 @@ describe('AuthProvider + RequireAuth', () => {
       </MemoryRouter>,
     );
     await waitFor(() => expect(screen.getByText('secret uploads')).toBeTruthy());
+  });
+
+  it('forgot-password sends the recovery email pointing at /update-password', async () => {
+    const fake = fakeAuthClient(false);
+    render(
+      <MemoryRouter initialEntries={['/forgot-password']}>
+        <AuthProvider clientOverride={fake} cloudClientOverride={fakeCloudClient()}>
+          <Routes>
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.change(screen.getByPlaceholderText('Email'), { target: { value: 'a@example.test' } });
+    fireEvent.click(screen.getByText('Send reset link'));
+    await waitFor(() => expect(screen.getByText(/Check your inbox/)).toBeTruthy());
+    expect(fake.auth.resetPasswordForEmail).toHaveBeenCalledWith(
+      'a@example.test',
+      expect.objectContaining({ redirectTo: expect.stringContaining('/update-password') }),
+    );
+  });
+
+  it('update-password requires a recovery session, validates match, then signs out to login', async () => {
+    const fake = fakeAuthClient(false);
+    render(
+      <MemoryRouter initialEntries={['/update-password']}>
+        <AuthProvider clientOverride={fake} cloudClientOverride={fakeCloudClient()}>
+          <Routes>
+            <Route path="/update-password" element={<UpdatePasswordPage />} />
+            <Route path="/login" element={<div>login page</div>} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    // No recovery session yet: invalid-link notice, no form.
+    await waitFor(() => expect(screen.getByText(/valid reset link/)).toBeTruthy());
+    act(() => fake.authCallback?.('PASSWORD_RECOVERY', { user }));
+    await waitFor(() => expect(screen.getByText('Update password')).toBeTruthy());
+    fireEvent.change(screen.getByPlaceholderText(/New password/), { target: { value: 'newpass1' } });
+    fireEvent.change(screen.getByPlaceholderText('Confirm new password'), { target: { value: 'different1' } });
+    fireEvent.click(screen.getByText('Update password'));
+    await waitFor(() => expect(screen.getByText('Passwords do not match.')).toBeTruthy());
+    expect(fake.auth.updateUser).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByPlaceholderText('Confirm new password'), { target: { value: 'newpass1' } });
+    fireEvent.click(screen.getByText('Update password'));
+    await waitFor(() => expect(screen.getByText('login page')).toBeTruthy());
+    expect(fake.auth.updateUser).toHaveBeenCalledWith({ password: 'newpass1' });
+    expect(fake.auth.signOut).toHaveBeenCalled();
   });
 });

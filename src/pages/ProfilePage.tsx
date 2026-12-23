@@ -29,6 +29,8 @@ export default function ProfilePage() {
   const [config, setConfig] = useState<AppConfigRow | null>(null);
   const [counter, setCounter] = useState<QuotaCounterRow | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (auth.profile) {
@@ -70,7 +72,7 @@ export default function ProfilePage() {
   const onAvatar = async (file: File | undefined) => {
     if (!client || !userId || !file) return;
     if (file.size > MAX_AVATAR_BYTES) {
-      toast({ variant: 'error', title: 'Avatar must be 2 MB or smaller.' });
+      toast({ variant: 'error', title: `Avatar must be ${formatBytes(MAX_AVATAR_BYTES)} or smaller.` });
       return;
     }
     try {
@@ -79,6 +81,20 @@ export default function ProfilePage() {
       toast({ title: 'Avatar updated' });
     } catch (error) {
       toast({ variant: 'error', title: 'Avatar upload failed', description: String(error) });
+    }
+  };
+
+  const deleteAccount = async () => {
+    if (deleteConfirm !== 'DELETE' || deleting) return;
+    setDeleting(true);
+    try {
+      await auth.deleteAccount();
+      toast({ title: 'Account deleted' });
+      navigate('/', { replace: true });
+    } catch (error) {
+      toast({ variant: 'error', title: 'Account could not be deleted', description: String(error) });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -99,7 +115,7 @@ export default function ProfilePage() {
           >
             Change avatar
           </button>
-          <p className="mt-1.5 text-xs text-dim">JPEG, PNG or WebP, up to 2 MB. Visible to signed-in users.</p>
+          <p className="mt-1.5 text-xs text-dim">JPEG, PNG or WebP, up to {formatBytes(MAX_AVATAR_BYTES)}. Visible to signed-in users.</p>
           <input
             ref={fileRef}
             type="file"
@@ -136,6 +152,31 @@ export default function ProfilePage() {
           </p>
         </div>
       )}
+
+      <div className="mt-8 rounded-3xl border border-red-500/30 bg-red-500/5 p-4">
+        <h2 className="text-sm font-semibold text-red-300">Delete account</h2>
+        <p className="mt-1 text-xs leading-relaxed text-dim">
+          Permanently deletes your account, profile, uploaded songs, shares and friendships. This cannot be undone.
+          Type <span className="font-semibold text-ink">DELETE</span> to confirm.
+        </p>
+        <div className="mt-3 flex items-center gap-2">
+          <input
+            aria-label="Type DELETE to confirm account deletion"
+            placeholder="DELETE"
+            value={deleteConfirm}
+            onChange={(e) => setDeleteConfirm(e.target.value)}
+            className="w-36 rounded-lg bg-elev px-3 py-2 text-sm text-ink outline-none placeholder:text-dim focus:ring-2 focus:ring-red-400"
+          />
+          <button
+            type="button"
+            disabled={deleteConfirm !== 'DELETE' || deleting}
+            onClick={() => void deleteAccount()}
+            className="rounded-full bg-red-500/80 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+          >
+            {deleting ? 'Deleting…' : 'Delete my account'}
+          </button>
+        </div>
+      </div>
 
       <button
         type="button"
