@@ -80,6 +80,22 @@ player — no accounts, no uploads, no streaming services, no paid APIs.
 | Build | Vite 7, `vite-plugin-pwa` (Workbox, `autoUpdate`) |
 | Tests | Vitest 4 + Testing Library + `fake-indexeddb` |
 
+## MyMusic V2 — Phase 1 (database and security, in development)
+
+Phase 1 adds a version-controlled Supabase schema on an isolated branch
+without changing the offline-first V1 app above: profiles, groups, tracks
+with single-copy private-object ownership, no-copy group sharing with
+instant revocation, favorites/listening history, a private audio bucket,
+row-level security for every role (admins included — no bypass), and a
+reservation-based quota system whose provider-capacity guard keeps every
+application limit inside the FREE plan's 1 GiB storage / 50 MiB upload
+ceilings. The hosted project has not been linked or deployed to yet.
+
+- Architecture and security model: [`docs/v2/phase1-architecture.md`](docs/v2/phase1-architecture.md)
+- Recorded test results: [`docs/v2/phase1-test-results.md`](docs/v2/phase1-test-results.md)
+- Migrations: [`supabase/migrations/`](supabase/migrations/)
+- Database tests: `tests/database/run.sh` (local PostgreSQL; no remote touched)
+
 ## Getting started
 
 ```bash

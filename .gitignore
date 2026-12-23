@@ -10,3 +10,8 @@ coverage
 .vite
 *.tsbuildinfo
 .screenshots*/
+
+# Phase 1 database test byproducts (machine-local)
+tests/database/last-run.json
+tests/database/.venv/
+__pycache__/
