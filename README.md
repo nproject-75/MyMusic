@@ -91,6 +91,12 @@ reservation-based quota system whose provider-capacity guard keeps every
 application limit inside the FREE plan's 1 GiB storage / 50 MiB upload
 ceilings. The hosted project has not been linked or deployed to yet.
 
+- Phase 2 adds authentication, a friends system (username search, requests,
+  blocks), reservation-based cloud uploads with progress/cancel/retry,
+  friends/groups sharing, and signed-URL streaming integrated into the
+  existing player — all env-gated so the offline V1 app is unchanged when
+  cloud variables are not set. Architecture:
+  [`docs/v2/phase2-architecture.md`](docs/v2/phase2-architecture.md)
 - Architecture and security model: [`docs/v2/phase1-architecture.md`](docs/v2/phase1-architecture.md)
 - Recorded test results: [`docs/v2/phase1-test-results.md`](docs/v2/phase1-test-results.md)
 - Migrations: [`supabase/migrations/`](supabase/migrations/)

@@ -69,7 +69,7 @@ export default function SignupPage() {
           <input
             className={inputClass}
             required
-            placeholder="Username (e.g. aria_m"
+            placeholder="Username (e.g. aria_music)"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="username"
