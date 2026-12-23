@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Read-only token: the workflow only checks out and builds the code.
+permissions:
+  contents: read
+
+# One run per branch/PR; a newer push cancels the older, still-running check.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: 'true'
+
+jobs:
+  verify:
+    name: Typecheck, tests and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Node 22 satisfies the documented requirement (20.19+ or 22.12+, see
+      # README) and what Vite 7 declares in its engines field.
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies (npm ci)
+        run: npm ci
+
+      - name: TypeScript checks
+        id: typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        id: test
+        run: npm test
+
+      - name: Production build
+        id: build
+        run: npm run build
+
+      - name: Check build output (service worker and manifest)
+        id: artifacts
+        run: |
+          test -f dist/sw.js
+          test -f dist/manifest.webmanifest
+          test -f dist/index.html
+          echo "Precache and manifest present in dist/"
+
+      - name: Write summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          TYPECHECK: ${{ steps.typecheck.outcome }}
+          TEST: ${{ steps.test.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          ARTIFACTS: ${{ steps.artifacts.outcome }}
+        run: |
+          mark() {
+            case "$1" in
+              success) echo '✅ pass' ;;
+              failure) echo '❌ fail' ;;
+              skipped) echo '⏭️ skipped' ;;
+              cancelled) echo '⚠️ cancelled' ;;
+              '') echo '— not run' ;;
+              *) echo "$1" ;;
+            esac
+          }
+          {
+            echo "## MyMusic CI — ${JOB_STATUS}"
+            echo ""
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            echo "| \`npm ci\` | $(mark success) |"
+            echo "| \`npm run typecheck\` | $(mark "$TYPECHECK") |"
+            echo "| \`npm test\` | $(mark "$TEST") |"
+            echo "| \`npm run build\` | $(mark "$BUILD") |"
+            echo "| Build output (sw.js, manifest) | $(mark "$ARTIFACTS") |"
+            echo ""
+            echo "Node $(node --version) · npm $(npm --version)"
+          } >> "$GITHUB_STEP_SUMMARY"

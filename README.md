@@ -1,5 +1,7 @@
 # MyMusic
 
+[![CI](https://github.com/nproject-75/MyMusic/actions/workflows/ci.yml/badge.svg)](https://github.com/nproject-75/MyMusic/actions/workflows/ci.yml)
+
 A private, offline-first music library that runs entirely in the browser. Import the audio files you
 already own, and MyMusic reads their tags, stores the audio in IndexedDB and gives you a polished
 player — no accounts, no uploads, no streaming services, no paid APIs.
@@ -133,6 +135,9 @@ and play counts without deleting anything. A backup that matches nothing produce
 instead of a destructive import.
 
 ## Testing
+
+Continuous integration (`.github/workflows/ci.yml`) runs `npm ci`, `npm run typecheck`, `npm test` and
+`npm run build` on Node 22 for every pull request to `main` and every push to `main`.
 
 There are two layers of verification:
 
