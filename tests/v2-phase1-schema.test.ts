@@ -153,13 +153,19 @@ describe('MyMusic V2 Phase 1 migrations (static invariants)', () => {
     expect(sql).not.toMatch(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/);
   });
 
-  it('keeps Phase 1 backend-only: no Supabase client dependency yet', () => {
+  it('uses only the anon-key Supabase client (Phase 2), never a service-role key', () => {
     const pkg = JSON.parse(readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
     };
-    expect(pkg.dependencies?.['@supabase/supabase-js']).toBeUndefined();
+    expect(pkg.dependencies?.['@supabase/supabase-js']).toBeDefined();
     expect(pkg.devDependencies?.['@supabase/supabase-js']).toBeUndefined();
+    const clientSource = readFileSync(
+      path.join(process.cwd(), 'src', 'lib', 'cloud', 'client.ts'),
+      'utf8',
+    );
+    expect(clientSource).toContain('VITE_SUPABASE_ANON_KEY');
+    expect(clientSource).not.toContain('SERVICE_ROLE');
   });
 
   it('ships an unlinked local supabase config (no hosted project ref)', () => {

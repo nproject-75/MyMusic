@@ -26,6 +26,8 @@ import {
   type QueueState,
 } from '../lib/queue';
 import { getAudioFile } from '../lib/library';
+import { fromCloudTrackId, isCloudTrackId } from '../lib/cloud/adapter';
+import { useCloudOptional } from './CloudProvider';
 import { clamp } from '../lib/utils';
 import type { QueueOrigin, RepeatMode, Track } from '../types';
 import { useLibrary } from './LibraryProvider';
@@ -88,7 +90,17 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 const asArray = (value: string[] | string) => (Array.isArray(value) ? value : [value]);
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
-  const { tracksById, loading, logPlay } = useLibrary();
+  const { tracksById: localTracksById, loading, logPlay } = useLibrary();
+  const cloud = useCloudOptional();
+  const cloudReady = cloud?.ready ?? false;
+  const tracksById = useMemo(() => {
+    if (!cloud || cloud.tracksById.size === 0) return localTracksById;
+    const merged = new Map(localTracksById);
+    for (const [key, track] of cloud.tracksById) {
+      if (!merged.has(key)) merged.set(key, track);
+    }
+    return merged;
+  }, [localTracksById, cloud?.tracksById]);
   const { settings, ready: settingsReady } = useSettings();
   const { toast } = useUI();
 
@@ -97,6 +109,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const currentIdRef = useRef<string | null>(null);
   const shouldPlayRef = useRef(false);
   const loggedRef = useRef<string | null>(null);
+  const listenedRef = useRef(0);
+  const lastTimeRef = useRef(0);
+  const loadedIdRef = useRef<string | null>(null);
+  const cloudTimerRef = useRef<number | null>(null);
+  const cloudRef = useRef(cloud);
+  cloudRef.current = cloud;
   const restoredPositionRef = useRef(0);
   const restoredRef = useRef(false);
   const volumeRef = useRef(0.85);
@@ -157,8 +175,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* ---------------------------------------------------------------- */
   /* Queue progression                                                */
   /* ---------------------------------------------------------------- */
+  const flushCloudHistoryRef = useRef<(force?: boolean) => void>(() => undefined);
+  flushCloudHistoryRef.current = (force = false) => {
+    const id = currentIdRef.current;
+    if (!id || !isCloudTrackId(id)) return;
+    const uuid = fromCloudTrackId(id);
+    const seconds = listenedRef.current;
+    listenedRef.current = 0;
+    if (!uuid) return;
+    if (seconds >= 30 || force) cloudRef.current?.logCloudPlay(uuid, seconds);
+  };
   const handleEndedRef = useRef<() => void>(() => undefined);
   handleEndedRef.current = () => {
+    flushCloudHistoryRef.current(true);
     const audio = audioRef.current;
     if (sleep.mode === 'end-of-track') {
       audio?.pause();
@@ -215,13 +244,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const id = currentIdRef.current;
       if (id && loggedRef.current !== id) {
         loggedRef.current = id;
-        void logPlay(id);
+        if (!isCloudTrackId(id)) void logPlay(id);
       }
     };
     const onPause = () => setIsPlaying(false);
     const onWaiting = () => setIsBuffering(true);
     const onCanPlay = () => setIsBuffering(false);
-    const onTimeUpdate = () => setCurrentTime(audio.currentTime);
+    const onTimeUpdate = () => {
+      const delta = audio.currentTime - lastTimeRef.current;
+      if (delta > 0 && delta < 5) listenedRef.current += delta;
+      lastTimeRef.current = audio.currentTime;
+      setCurrentTime(audio.currentTime);
+    };
     const onLoadedMetadata = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) setDuration(audio.duration);
       if (restoredPositionRef.current > 0) {
@@ -295,6 +329,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!audio) return;
 
     if (!currentId) {
+      loadedIdRef.current = null;
       audio.pause();
       audio.removeAttribute('src');
       audio.load();
@@ -310,14 +345,96 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
 
     let cancelled = false;
+    const cloudUuid = fromCloudTrackId(currentId);
+    // Avoid reloading the same source when the effect re-runs because
+    // cloud readiness flipped while a local track is playing.
+    if (loadedIdRef.current === currentId && audio.src) return;
+    if (cloudUuid && !cloudReady) return; // waits; effect re-runs when ready
+
     setError(null);
     setIsBuffering(true);
     setCurrentTime(0);
     setDuration(currentTrack?.duration ?? 0);
     loggedRef.current = null;
+    listenedRef.current = 0;
+    lastTimeRef.current = 0;
+
+    const clearCloudTimer = () => {
+      if (cloudTimerRef.current !== null) {
+        window.clearTimeout(cloudTimerRef.current);
+        cloudTimerRef.current = null;
+      }
+    };
+
+    const startPlayback = async () => {
+      if (shouldPlayRef.current) {
+        try {
+          await audio.play();
+        } catch (playError) {
+          setIsPlaying(false);
+          setIsBuffering(false);
+          if (playError instanceof DOMException && playError.name === 'NotAllowedError') {
+            setError('Your browser blocked autoplay. Press play to start listening.');
+          } else {
+            notifyPlaybackError('The browser could not start playback for this file.');
+          }
+        }
+      } else {
+        setIsBuffering(false);
+      }
+    };
+
+    const scheduleCloudRefresh = (expiresAt: number, uuid: string) => {
+      clearCloudTimer();
+      const delay = Math.max(1000, expiresAt - Date.now() - 15_000);
+      cloudTimerRef.current = window.setTimeout(() => {
+        void (async () => {
+          const active = cloudRef.current;
+          if (!active || cancelled) return;
+          try {
+            const fresh = await active.resolvePlaybackUrl(uuid);
+            if (cancelled) return;
+            const wasPlaying = !audio.paused;
+            restoredPositionRef.current = audio.currentTime > 0 ? audio.currentTime : 0;
+            audio.src = fresh.url;
+            audio.load();
+            scheduleCloudRefresh(fresh.expiresAt, uuid);
+            if (wasPlaying) void audio.play().catch(() => undefined);
+          } catch {
+            /* the audio error handler surfaces persistent failures */
+          }
+        })();
+      }, delay);
+    };
 
     void (async () => {
       try {
+        if (cloudUuid) {
+          const active = cloudRef.current;
+          if (!active) {
+            setIsBuffering(false);
+            notifyPlaybackError('Cloud playback is not available right now.');
+            return;
+          }
+          let entry;
+          try {
+            entry = await active.resolvePlaybackUrl(cloudUuid);
+          } catch {
+            active.invalidatePlayback(cloudUuid);
+            entry = await active.resolvePlaybackUrl(cloudUuid);
+          }
+          if (cancelled) return;
+          const previous = objectUrlRef.current;
+          objectUrlRef.current = null;
+          loadedIdRef.current = currentId;
+          audio.src = entry.url;
+          audio.load();
+          if (previous) window.setTimeout(() => URL.revokeObjectURL(previous), 1500);
+          scheduleCloudRefresh(entry.expiresAt, cloudUuid);
+          await startPlayback();
+          return;
+        }
+
         const blob = await getAudioFile(currentId);
         if (cancelled) return;
         if (!blob) {
@@ -328,38 +445,30 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const nextUrl = URL.createObjectURL(blob);
         const previous = objectUrlRef.current;
         objectUrlRef.current = nextUrl;
+        loadedIdRef.current = currentId;
         audio.src = nextUrl;
         audio.load();
         if (previous) window.setTimeout(() => URL.revokeObjectURL(previous), 1500);
-
-        if (shouldPlayRef.current) {
-          try {
-            await audio.play();
-          } catch (playError) {
-            setIsPlaying(false);
-            setIsBuffering(false);
-            if (playError instanceof DOMException && playError.name === 'NotAllowedError') {
-              setError('Your browser blocked autoplay. Press play to start listening.');
-            } else {
-              notifyPlaybackError('The browser could not start playback for this file.');
-            }
-          }
-        } else {
-          setIsBuffering(false);
-        }
+        await startPlayback();
       } catch {
         if (!cancelled) {
           setIsBuffering(false);
-          notifyPlaybackError('This file could not be read from storage.');
+          notifyPlaybackError(
+            cloudUuid
+              ? 'This cloud song could not be loaded. It may have been unshared or deleted.'
+              : 'This file could not be read from storage.',
+          );
         }
       }
     })();
 
     return () => {
       cancelled = true;
+      clearCloudTimer();
+      flushCloudHistoryRef.current();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentId]);
+  }, [currentId, cloudReady]);
 
   /* ---------------------------------------------------------------- */
   /* Volume                                                           */
@@ -395,6 +504,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* ---------------------------------------------------------------- */
   useEffect(() => {
     if (loading || queueState.queue.length === 0) return;
+    if (!cloudReady && queueState.queue.some((id) => isCloudTrackId(id))) return;
     const existing = new Set(tracksById.keys());
     if (queueState.queue.some((id) => !existing.has(id))) {
       commitQueue(filterMissing(queueRef.current, existing));

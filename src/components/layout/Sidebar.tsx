@@ -12,11 +12,16 @@ import {
   Settings,
   X,
   Users,
+  CloudUpload,
+  Share2,
+  CircleUserRound,
+  LogIn,
 } from 'lucide-react';
 import { NavLink, Link } from 'react-router-dom';
 import { cn, formatDurationLong } from '../../lib/utils';
 import { useLibrary } from '../../state/LibraryProvider';
 import { useSettings } from '../../state/SettingsProvider';
+import { useAuthOptional } from '../../state/AuthProvider';
 import { useUI } from '../../state/UIProvider';
 
 const PRIMARY_NAV = [
@@ -34,6 +39,13 @@ const COLLECTION_NAV = [
   { to: '/playlists', label: 'Playlists', icon: ListMusic },
   { to: '/liked', label: 'Liked Songs', icon: Heart },
   { to: '/recent', label: 'Recently Played', icon: Clock3 },
+];
+
+const CLOUD_NAV = [
+  { to: '/my-uploads', label: 'My Uploads', icon: CloudUpload, end: false },
+  { to: '/shared-with-me', label: 'Shared With Me', icon: Share2, end: false },
+  { to: '/friends', label: 'Friends', icon: Users, end: false },
+  { to: '/upload', label: 'Upload Songs', icon: CloudUpload, end: false },
 ];
 
 function Brand({ collapsed }: { collapsed: boolean }) {
@@ -107,6 +119,7 @@ function SidebarContent({
   onCloseMobile?: () => void;
 }) {
   const { tracks, playlists, totalDuration } = useLibrary();
+  const auth = useAuthOptional();
   const { update } = useSettings();
   const { openNewPlaylist } = useUI();
 
@@ -141,6 +154,26 @@ function SidebarContent({
             <NavItem key={item.to} {...item} collapsed={collapsed} onNavigate={onNavigate} />
           ))}
         </div>
+
+        {auth?.configured && auth.user && (
+          <>
+            <SectionLabel collapsed={collapsed}>Cloud</SectionLabel>
+            <div className="space-y-0.5">
+              {CLOUD_NAV.map((item) => (
+                <NavItem key={item.to} {...item} collapsed={collapsed} onNavigate={onNavigate} />
+              ))}
+              <NavItem to="/profile" label="Profile" icon={CircleUserRound} end={false} collapsed={collapsed} onNavigate={onNavigate} />
+            </div>
+          </>
+        )}
+        {auth?.configured && !auth.user && (
+          <>
+            <SectionLabel collapsed={collapsed}>Cloud</SectionLabel>
+            <div className="space-y-0.5">
+              <NavItem to="/login" label="Sign in" icon={LogIn} end={false} collapsed={collapsed} onNavigate={onNavigate} />
+            </div>
+          </>
+        )}
 
         {!collapsed && playlists.length > 0 && (
           <>

@@ -15,6 +15,15 @@ import PlaylistDetailPage from '../../pages/PlaylistDetailPage';
 import PlaylistsPage from '../../pages/PlaylistsPage';
 import RecentPage from '../../pages/RecentPage';
 import SettingsPage from '../../pages/SettingsPage';
+import LoginPage from '../../pages/LoginPage';
+import SignupPage from '../../pages/SignupPage';
+import FriendsPage from '../../pages/FriendsPage';
+import FriendProfilePage from '../../pages/FriendProfilePage';
+import MyUploadsPage from '../../pages/MyUploadsPage';
+import SharedWithMePage from '../../pages/SharedWithMePage';
+import UploadPage from '../../pages/UploadPage';
+import ProfilePage from '../../pages/ProfilePage';
+import { RequireAuth } from '../cloud/AuthGuards';
 import SongsPage from '../../pages/SongsPage';
 import { PlayerBar } from '../player/PlayerBar';
 import { ShortcutsDialog } from '../ui/ShortcutsDialog';
@@ -33,6 +42,13 @@ const TITLES: Record<string, string> = {
   '/liked': 'Liked Songs',
   '/recent': 'Recently Played',
   '/settings': 'Settings',
+  '/login': 'Sign in',
+  '/signup': 'Create account',
+  '/friends': 'Friends',
+  '/my-uploads': 'My Uploads',
+  '/shared-with-me': 'Shared With Me',
+  '/upload': 'Upload songs',
+  '/profile': 'Profile',
 };
 
 export function Shell() {
@@ -115,6 +131,14 @@ export function Shell() {
                 <Route path="/liked" element={<LikedPage />} />
                 <Route path="/recent" element={<RecentPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/signup" element={<SignupPage />} />
+                <Route path="/friends" element={<RequireAuth><FriendsPage /></RequireAuth>} />
+                <Route path="/friends/:userId" element={<RequireAuth><FriendProfilePage /></RequireAuth>} />
+                <Route path="/my-uploads" element={<RequireAuth><MyUploadsPage /></RequireAuth>} />
+                <Route path="/shared-with-me" element={<RequireAuth><SharedWithMePage /></RequireAuth>} />
+                <Route path="/upload" element={<RequireAuth><UploadPage /></RequireAuth>} />
+                <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
                 <Route path="*" element={<NotFoundPage />} />
               </Routes>
             </div>

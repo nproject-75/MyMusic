@@ -1,0 +1,111 @@
+// MyMusic V2 — playback-url Edge Function (Phase 2, code only).
+//
+// Mints short-lived (60s) signed URLs for cloud playback AFTER
+// re-checking visibility with the caller's own JWT. The service-role
+// key exists only in this function's environment (SUPABASE_SERVICE_ROLE_KEY
+// is injected by the platform); it is never shipped to clients.
+//
+// Deploy ( separate, explicit step — not done in Phase 2 development):
+//   supabase functions deploy playback-url
+//
+// Request:  POST { "trackId": "<uuid>" }  with the user's access token.
+// Response: { "url": "...", "expiresIn": 60, "trackId": "..." }
+// Errors return 401 (no/bad token) or 403 (track not readable).
+
+const TTL_SECONDS = 60;
+
+function corsHeaders(req: Request): HeadersInit {
+  return {
+    'Access-Control-Allow-Origin': req.headers.get('Origin') ?? '*',
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  };
+}
+
+function json(req: Request, status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
+  });
+}
+
+// Minimal structural types so this file type-checks outside Deno too.
+interface QueryResult<T> {
+  data: T | null;
+  error: { message: string } | null;
+}
+interface UserScopedClient {
+  from: (table: string) => {
+    select: (cols: string) => {
+      eq: (col: string, val: string) => {
+        single: () => Promise<QueryResult<{ id: string; storage_path: string }>>;
+      };
+    };
+  };
+}
+interface AdminClient {
+  storage: {
+    from: (bucket: string) => {
+      createSignedUrl: (path: string, ttl: number) => Promise<QueryResult<{ signedUrl: string }>>;
+    };
+  };
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders(req) });
+  }
+  if (req.method !== 'POST') return json(req, 405, { error: 'Method not allowed' });
+
+  const authHeader = req.headers.get('Authorization') ?? '';
+  if (!authHeader.startsWith('Bearer ')) {
+    return json(req, 401, { error: 'Missing bearer token' });
+  }
+
+  let trackId: unknown;
+  try {
+    const body = (await req.json()) as { trackId?: unknown };
+    trackId = body.trackId;
+  } catch {
+    return json(req, 400, { error: 'JSON body with trackId is required' });
+  }
+  if (typeof trackId !== 'string' || !/^[0-9a-f-]{36}$/i.test(trackId)) {
+    return json(req, 400, { error: 'trackId must be a UUID string' });
+  }
+
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !anonKey || !serviceKey) {
+    return json(req, 500, { error: 'Server is not configured' });
+  }
+
+  const { createClient } = await import('npm:@supabase/supabase-js@2');
+
+  // Visibility check AS THE USER: RLS returns the row only when
+  // can_read_track() passes (owner / group share / friend share).
+  const userClient = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: authHeader } },
+  }) as unknown as UserScopedClient;
+  const { data: track, error } = await userClient
+    .from('tracks')
+    .select('id, storage_path')
+    .eq('id', trackId)
+    .single();
+  if (error || !track) {
+    return json(req, 403, { error: 'Track is not available to this user' });
+  }
+
+  const adminClient = createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false },
+  }) as unknown as AdminClient;
+  const { data, error: signError } = await adminClient.storage
+    .from('music')
+    .createSignedUrl(track.storage_path, TTL_SECONDS);
+  if (signError || !data?.signedUrl) {
+    return json(req, 500, { error: 'Could not create playback URL' });
+  }
+
+  return json(req, 200, { url: data.signedUrl, expiresIn: TTL_SECONDS, trackId });
+});
