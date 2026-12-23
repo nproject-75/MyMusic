@@ -530,6 +530,157 @@ def main() -> int:
             require(used == own_used and res == own_held,
                     f"counters drift for {uid}: used {used} vs {own_used}, reserved {res} vs {own_held}")
 
+
+    def t_friends_system():
+        kate_id = uuid.UUID("c1111111-1111-1111-1111-111111111111")
+        liam_id = uuid.UUID("d2222222-2222-2222-2222-222222222222")
+        admin.exec(
+            "insert into auth.users (id, email, raw_user_meta_data) values (%s, %s, %s)",
+            (str(kate_id), "kate@example.test", json.dumps({"display_name": "Kate", "username": "Kate_99"})),
+        )
+        admin.exec(
+            "insert into auth.users (id, email, raw_user_meta_data) values (%s, %s, %s)",
+            (str(liam_id), "liam@example.test", json.dumps({"display_name": "Liam", "username": "kate_99"})),
+        )
+        kate = Actor(uri, "authenticated", kate_id)
+        liam = Actor(uri, "authenticated", liam_id)
+
+        # Username claimed at signup (lowercased); a colliding claim falls
+        # back to a generated handle instead of failing signup.
+        kate_username = admin.one("select username from public.profiles where id = %s", (str(kate_id),))
+        liam_username = admin.one("select username from public.profiles where id = %s", (str(liam_id),))
+        require(kate_username == "kate_99", f"kate username must be lowercased claim, got {kate_username}")
+        require(liam_username != "kate_99" and len(liam_username) >= 3,
+                f"liam must get a distinct fallback username, got {liam_username}")
+
+        # Profile visibility tightened: no relation -> no profile row;
+        # co-group-member -> visible.
+        require(dave.one("select count(*) from public.profiles where id = %s", (str(ALICE),)) == 0,
+                "unrelated user must not read alice's profile row")
+        require(bob.one("select count(*) from public.profiles where id = %s", (str(ALICE),)) == 1,
+                "co-group-member must read alice's profile row")
+
+        # Username search: controlled columns/state, min length, blocks excluded later.
+        search_prefix = liam_username.split("_")[0]
+        found = {r[0]: r[1] for r in kate.all(
+            "select username, friendship_state from public.search_users_by_username(%s)", (search_prefix,))}
+        require(found.get(liam_username) == "none", f"search must find liam with state none, got {found}")
+        require(liam.all("select username from public.search_users_by_username('x')") == [],
+                "single-character search must return nothing")
+        liam_view = {r[0]: r[1] for r in liam.all(
+            "select username, friendship_state from public.search_users_by_username('kate')")}
+        require(liam_view.get("kate_99") == "none", f"liam must see kate as none, got {liam_view}")
+
+        # Request lifecycle: third party cannot respond; reject then re-send then accept.
+        req_id = kate.one(
+            "insert into public.friend_requests (sender_id, recipient_id) values (%s, %s) returning id",
+            (str(kate_id), str(liam_id)))
+        expect_denied(lambda: actors["frank"].exec(
+            "select public.respond_to_friend_request(%s, 'accept')", (req_id,)), label="third party accepts")
+        expect_denied(lambda: kate.exec(
+            "select public.respond_to_friend_request(%s, 'accept')", (req_id,)), label="sender accepts own request")
+        rejected = liam.exec("select status from public.respond_to_friend_request(%s, 'reject')", (req_id,)).fetchone()[0]
+        require(rejected == "rejected", f"reject must be recorded, got {rejected}")
+        require(admin.one("select public.are_friends(%s, %s)", (str(kate_id), str(liam_id))) is False,
+                "rejected request must not create a friendship")
+        req2 = kate.one(
+            "insert into public.friend_requests (sender_id, recipient_id) values (%s, %s) returning id",
+            (str(kate_id), str(liam_id)))
+        accepted = liam.exec("select status from public.respond_to_friend_request(%s, 'accept')", (req2,)).fetchone()[0]
+        require(accepted == "accepted", f"accept must be recorded, got {accepted}")
+        require(admin.one("select public.are_friends(%s, %s)", (str(kate_id), str(liam_id))) is True,
+                "accept must create the friendship atomically")
+        expect_denied(lambda: kate.exec(
+            "insert into public.friend_requests (sender_id, recipient_id) values (%s, %s)",
+            (str(kate_id), str(liam_id))), label="request while already friends")
+
+        # Alice <-> Bob friendship, then friends-only visibility.
+        req3 = alice.one(
+            "insert into public.friend_requests (sender_id, recipient_id) values (%s, %s) returning id",
+            (str(ALICE), str(BOB)))
+        bob.exec("select public.respond_to_friend_request(%s, 'accept')", (req3,))
+        alice.exec("update public.tracks set friend_visibility = 'all_friends' where id = %s",
+                   (str(FIXTURE["t_priv"]),))
+        require(str(FIXTURE["t_priv"]) in visible_track_ids(bob), "friend must read all_friends track")
+        require(str(FIXTURE["t_priv"]) not in visible_track_ids(carol), "non-friend group admin must not read all_friends track")
+        require(str(FIXTURE["t_priv"]) not in visible_track_ids(dave), "outsider must not read all_friends track")
+        cur = carol.exec("update public.tracks set friend_visibility = 'private' where id = %s",
+                         (str(FIXTURE["t_priv"]),))
+        require(cur.rowcount == 0, "non-owner must not change friend_visibility")
+
+        # Selected-friend share: alice befriends dave, shares only to dave.
+        req4 = alice.one(
+            "insert into public.friend_requests (sender_id, recipient_id) values (%s, %s) returning id",
+            (str(ALICE), str(DAVE)))
+        dave.exec("select public.respond_to_friend_request(%s, 'accept')", (req4,))
+        alice.exec("update public.tracks set friend_visibility = 'private' where id = %s",
+                   (str(FIXTURE["t_priv"]),))
+        alice.exec(
+            "insert into public.friend_song_access (track_id, user_id, shared_by) values (%s, %s, %s)",
+            (str(FIXTURE["t_priv"]), str(DAVE), str(ALICE)))
+        require(str(FIXTURE["t_priv"]) in visible_track_ids(dave), "selected friend must read the track")
+        require(str(FIXTURE["t_priv"]) not in visible_track_ids(carol), "unselected user must not read the track")
+        expect_denied(lambda: bob.exec(
+            "insert into public.friend_song_access (track_id, user_id, shared_by) values (%s, %s, %s)",
+            (str(FIXTURE["t_priv"]), str(CAROL), str(BOB))), label="non-owner selected-friend share")
+
+        # Unfriending revokes selected-friend access immediately.
+        cur = dave.exec(
+            "delete from public.friendships where user_a_id = least(%s, %s) and user_b_id = greatest(%s, %s)",
+            (ALICE, DAVE, ALICE, DAVE))
+        require(cur.rowcount == 1, "dave should be able to unfriend alice")
+        require(str(FIXTURE["t_priv"]) not in visible_track_ids(dave), "ex-friend must lose selected-friend access")
+
+        # Blocking severs friendship and group-read access; unblock restores group access only.
+        alice.exec("insert into public.blocks (blocker_id, blocked_id) values (%s, %s)", (str(ALICE), str(BOB)))
+        require(admin.one("select public.are_friends(%s, %s)", (str(ALICE), str(BOB))) is False,
+                "block must sever the friendship")
+        require(str(FIXTURE["t_shared"]) not in visible_track_ids(bob),
+                "blocked user must lose even group-shared reads from the blocker")
+        expect_denied(lambda: bob.exec(
+            "insert into public.friend_requests (sender_id, recipient_id) values (%s, %s)",
+            (str(BOB), str(ALICE))), label="blocked user sends request")
+        kate.exec("insert into public.blocks (blocker_id, blocked_id) values (%s, %s)", (str(kate_id), str(liam_id)))
+        require(all(r[0] != "kate_99" for r in liam.all(
+            "select username from public.search_users_by_username('kate')")),
+            "blocked user must be excluded from search")
+        alice.exec("delete from public.blocks where blocker_id = %s and blocked_id = %s", (str(ALICE), str(BOB)))
+        require(str(FIXTURE["t_shared"]) in visible_track_ids(bob), "unblock restores group-shared read")
+        require(str(FIXTURE["t_priv"]) not in visible_track_ids(bob), "unblock does not restore private track")
+
+        # Shared With Me RPC tags the group route.
+        shared_rows = bob.all("select id::text, via from public.list_shared_with_me()")
+        require(any(r[0] == str(FIXTURE["t_shared"]) and r[1] == "group" for r in shared_rows),
+                f"shared-with-me must include the group track, got {shared_rows}")
+
+        # Reservation refresh extends the TTL on idempotent re-reserve.
+        frank = actors["frank"]
+        hold_track = uuid.uuid4()
+        frank.exec("select public.reserve_storage(%s, 1234)", (str(hold_track),))
+        admin.exec("update public.storage_reservations set expires_at = now() + interval '1 minute' "
+                   "where track_id = %s and status = 'held'", (str(hold_track),))
+        frank.exec("select public.reserve_storage(%s, 1234)", (str(hold_track),))
+        require(admin.one("select expires_at > now() + interval '10 minutes' from public.storage_reservations "
+                          "where track_id = %s and status = 'held'", (str(hold_track),)) is True,
+                "re-reserve must extend the hold TTL")
+        require(frank.exec("select public.release_reservation(%s)", (str(hold_track),)).fetchone()[0] is True,
+                "frank releases refreshed hold")
+
+        # Avatars bucket: private, 2 MiB, own-prefix image keys only.
+        bucket = admin.all("select public, file_size_limit from storage.buckets where id = 'avatars'")[0]
+        require(bucket[0] is False and bucket[1] == 2097152, f"avatars bucket must be private/2MiB, got {bucket}")
+        kate.exec(
+            "insert into storage.objects (bucket_id, name, owner, metadata) values ('avatars', %s, %s, jsonb_build_object('size', 100))",
+            (f"{kate_id}/avatar.jpg", str(kate_id)))
+        expect_denied(lambda: liam.exec(
+            "insert into storage.objects (bucket_id, name, owner, metadata) values ('avatars', %s, %s, jsonb_build_object('size', 100))",
+            (f"{kate_id}/avatar.jpg", str(liam_id))), label="writing another user's avatar")
+        expect_denied(lambda: kate.exec(
+            "insert into storage.objects (bucket_id, name, owner, metadata) values ('avatars', %s, %s, jsonb_build_object('size', 100))",
+            (f"{kate_id}/avatar.gif", str(kate_id))), label="non-allowlisted avatar extension")
+
+    check("friends: usernames, search, requests, blocks, friend sharing, avatars, reservation refresh", t_friends_system)
+
     check("counter invariants: provider + per-user counters match ground truth", t_counter_invariants)
 
     def concurrent_reserve_round(uids, size, label):
