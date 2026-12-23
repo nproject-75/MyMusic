@@ -468,6 +468,34 @@ def main() -> int:
 
     check("reservations expire and cannot be committed late", t_reservation_expiry)
 
+    def t_expire_stale_not_user_callable():
+        # S6 (migration 07): signed-in users must NOT be able to execute the
+        # privileged reservation sweep directly or force the config lock.
+        err = expect_denied(
+            lambda: alice.exec("select public.expire_stale_reservations()"),
+            needle="permission denied",
+            label="authenticated direct expire_stale_reservations",
+        )
+        require("expire_stale_reservations" in err or "permission" in err, f"unexpected error: {err}")
+        expect_denied(
+            lambda: bob.exec("select public.expire_stale_reservations()"),
+            needle="permission denied",
+            label="authenticated direct expire_stale_reservations (bob)",
+        )
+        # Internal expiry still works: reserve_storage sweeps overdue holds
+        # via the SECURITY DEFINER call (proved behaviourally here again).
+        tid = uuid.uuid4()
+        alice.exec("select public.reserve_storage(%s, 3000)", (str(tid),))
+        admin.exec("update public.storage_reservations set expires_at = now() - interval '1 minute' "
+                   "where track_id = %s and status = 'held'", (str(tid),))
+        tid2 = uuid.uuid4()
+        alice.exec("select public.reserve_storage(%s, 3000)", (str(tid2),))
+        status = admin.one("select status from public.storage_reservations where track_id = %s", (str(tid),))
+        require(status == "expired", f"internal sweep must still expire overdue holds, got {status}")
+        alice.exec("select public.release_reservation(%s)", (str(tid2),))
+
+    check("S6: users cannot execute expire_stale_reservations directly, internal sweep intact", t_expire_stale_not_user_callable)
+
     def t_provider_guard_config():
         cap = admin.one("select provider_storage_limit_bytes - provider_headroom_bytes from public.app_config where id")
         # Configured app limits may never exceed provider capacity.
