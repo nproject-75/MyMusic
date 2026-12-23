@@ -1,7 +1,7 @@
 import { compressArtwork, extractPalette } from '../artwork';
 import { fingerprintFile } from '../fingerprint';
 import { guessMimeType, probeAudioDuration, readTags } from '../metadata';
-import { gradientFor } from '../utils';
+import { formatBytes, gradientFor } from '../utils';
 import type { CloudClient, CloudTrackRow } from './types';
 import { serviceErrorMessage } from './friendsService';
 
@@ -175,6 +175,73 @@ export function uploadViaXhr(args: XhrUploadArgs): Promise<void> {
   });
 }
 
+/**
+ * B5: client-side per-file size check against the server-configured
+ * maximum (app_config.max_file_bytes). Returns a user-facing message
+ * when the file is too large, else null. Unknown limit (config not
+ * loaded) returns null — reserve_storage still enforces server-side.
+ */
+export function fileSizeLimitError(
+  fileSizeBytes: number,
+  maxFileBytes: number | null | undefined,
+): string | null {
+  if (maxFileBytes == null || !Number.isFinite(maxFileBytes) || maxFileBytes <= 0) return null;
+  if (fileSizeBytes <= maxFileBytes) return null;
+  return `This file is larger than the ${formatBytes(maxFileBytes)} per-song limit (${formatBytes(fileSizeBytes)}). Choose a smaller file.`;
+}
+
+/** Best-effort read of the server-configured max file size (app_config). */
+export async function fetchServerMaxFileBytes(
+  client: CloudClient,
+  override?: number | null,
+): Promise<number | null> {
+  if (override != null && Number.isFinite(override) && override > 0) return override;
+  try {
+    const { data, error } = await client
+      .from('app_config')
+      .select('max_file_bytes')
+      .eq('id', true)
+      .limit(1);
+    if (error || !Array.isArray(data) || data.length === 0) return null;
+    const value = Number((data[0] as { max_file_bytes?: unknown }).max_file_bytes);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The owner's own track row for this id, if a previous attempt finalized. */
+async function findExistingTrack(client: CloudClient, trackId: string): Promise<CloudTrackRow | null> {
+  try {
+    const { data, error } = await client.from('tracks').select('*').eq('id', trackId).single();
+    if (error || !data) return null;
+    return data as CloudTrackRow;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Best-effort removal of the object at this upload's own deterministic
+ * path. Callers must confirm no track row references it first (storage
+ * DELETE is own-prefix only by RLS, so this can never touch others' data).
+ */
+async function removeObjectBestEffort(client: CloudClient, storagePath: string): Promise<void> {
+  try {
+    await client.storage.from('music').remove([storagePath]);
+  } catch {
+    /* orphan cleanup in My Uploads is the backstop */
+  }
+}
+
+function isAlreadyExistsError(error: unknown): boolean {
+  const message =
+    error && typeof error === 'object' && 'message' in error
+      ? String((error as { message: unknown }).message)
+      : String(error ?? '');
+  return /\(409\)|already exists|duplicate/i.test(message);
+}
+
 export async function releaseReservation(client: CloudClient, trackId: string): Promise<void> {
   try {
     await client.rpc('release_reservation', { p_track_id: trackId });
@@ -191,6 +258,8 @@ export async function uploadCloudTrack(
     metadata: UploadMetadata;
     onProgress?: (percent: number) => void;
     signal?: AbortSignal;
+    /** Server-configured max file size if the caller already loaded it. */
+    maxFileBytes?: number | null;
   },
 ): Promise<CloudTrackRow> {
   const userId = await client.getUserId();
@@ -199,6 +268,20 @@ export async function uploadCloudTrack(
   if (!accessToken) throw new Error('Your session has expired. Please sign in again.');
 
   const { file, trackId, metadata } = args;
+  const storagePath = `${userId}/${trackId}`;
+
+  // B1 (idempotency): a previous attempt may have finalized the row but
+  // its response was lost. Return that row instead of re-uploading into
+  // an "already exists" collision.
+  const existing = await findExistingTrack(client, trackId);
+  if (existing) return existing;
+
+  // B5: reject oversize files against the server-configured maximum
+  // BEFORE reserving quota or sending any bytes.
+  const maxFileBytes = await fetchServerMaxFileBytes(client, args.maxFileBytes);
+  const sizeError = fileSizeLimitError(file.size, maxFileBytes);
+  if (sizeError) throw new Error(sizeError);
+
   const { data: reserveData, error: reserveError } = await client.rpc('reserve_storage', {
     p_track_id: trackId,
     p_size_bytes: file.size,
@@ -206,10 +289,8 @@ export async function uploadCloudTrack(
   if (reserveError) throw new Error(friendlyUploadError(reserveError));
   void reserveData;
 
-  const storagePath = `${userId}/${trackId}`;
-  try {
-    if (args.signal?.aborted) throw new DOMException('Upload cancelled.', 'AbortError');
-    await uploadViaXhr({
+  const doUpload = () =>
+    uploadViaXhr({
       baseUrl: client.storageBaseUrl,
       anonKey: client.anonKey,
       accessToken,
@@ -219,6 +300,21 @@ export async function uploadCloudTrack(
       signal: args.signal,
       onProgress: args.onProgress,
     });
+
+  try {
+    if (args.signal?.aborted) throw new DOMException('Upload cancelled.', 'AbortError');
+    try {
+      await doUpload();
+    } catch (uploadError) {
+      // B1: a stale object from a previously failed finalize (no track
+      // row — checked above and re-checked here) blocks the deterministic
+      // path with 409. Clear our own orphan and retry the upload once.
+      if (!isAlreadyExistsError(uploadError)) throw uploadError;
+      const raced = await findExistingTrack(client, trackId);
+      if (raced) return raced;
+      await removeObjectBestEffort(client, storagePath);
+      await doUpload();
+    }
   } catch (error) {
     await releaseReservation(client, trackId);
     throw error;
@@ -245,6 +341,13 @@ export async function uploadCloudTrack(
   };
   const { data, error } = await client.from('tracks').insert(row).select('*').single();
   if (error) {
+    // B1: the row may have committed despite the lost/error response —
+    // if so, succeed with it and leave its object untouched. Otherwise
+    // remove the just-uploaded object so a retry of this same trackId
+    // does not collide with it (409) forever, then release the hold.
+    const raced = await findExistingTrack(client, trackId);
+    if (raced) return raced;
+    await removeObjectBestEffort(client, storagePath);
     await releaseReservation(client, trackId);
     throw new Error(friendlyUploadError(error));
   }

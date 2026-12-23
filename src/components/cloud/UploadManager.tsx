@@ -1,13 +1,15 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { RotateCcw, UploadCloud, X } from 'lucide-react';
 import { ACCEPT_ATTRIBUTE, isProbablyAudio } from '../../lib/metadata';
 import {
   extractUploadMetadata,
+  fileSizeLimitError,
   friendlyUploadError,
   uploadCloudTrack,
   type UploadMetadata,
 } from '../../lib/cloud/uploadService';
+import { getQuotaSummary } from '../../lib/cloud/sharingService';
 import {
   createUploadQueue,
   enqueueItems,
@@ -19,6 +21,7 @@ import {
   type UploadQueueState,
 } from '../../lib/cloud/uploadQueue';
 import { useCloud } from '../../state/CloudProvider';
+import { useAuthOptional } from '../../state/AuthProvider';
 import { useUI } from '../../state/UIProvider';
 import { formatBytes } from '../../lib/utils';
 import { EmptyState } from '../ui/EmptyState';
@@ -46,7 +49,29 @@ const STATUS_LABEL: Record<UploadItem['status'], string> = {
  *  Sequential processing keeps quota behaviour predictable. */
 export function UploadManager() {
   const cloud = useCloud();
+  const auth = useAuthOptional();
   const { toast } = useUI();
+  // Server-configured per-file maximum (app_config.max_file_bytes), loaded
+  // once for early client-side rejection. uploadCloudTrack re-checks it
+  // against the server value before reserving, so a stale value here can
+  // never bypass the real limit.
+  const [maxFileBytes, setMaxFileBytes] = useState<number | null>(null);
+  const client = cloud.client;
+  const userId = auth?.user?.id ?? null;
+  useEffect(() => {
+    if (!client || !userId) return;
+    let live = true;
+    getQuotaSummary(client, userId)
+      .then((summary) => {
+        if (live && summary.config) setMaxFileBytes(summary.config.max_file_bytes);
+      })
+      .catch(() => {
+        /* informational only; reserve_storage still enforces server-side */
+      });
+    return () => {
+      live = false;
+    };
+  }, [client, userId]);
   const [queue, setQueue] = useState<UploadQueueState>(() => createUploadQueue());
   const [dragActive, setDragActive] = useState(false);
   const filesRef = useRef(new Map<string, File>());
@@ -69,14 +94,30 @@ export function UploadManager() {
         });
       }
       if (accepted.length === 0) return;
-      const items = accepted.map((file) => {
+      const entries = accepted.map((file) => {
         const id = `up-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         filesRef.current.set(id, file);
-        return { id, trackId: newTrackUuid(), fileName: file.name, size: file.size };
+        return { file, id, trackId: newTrackUuid(), fileName: file.name, size: file.size };
       });
-      setQueue((prev) => enqueueItems(prev, items));
+      const oversize = entries
+        .map((entry) => ({ entry, message: fileSizeLimitError(entry.file.size, maxFileBytes) }))
+        .filter((x) => x.message !== null);
+      setQueue((prev) => {
+        let next = enqueueItems(prev, entries);
+        for (const { entry, message } of oversize) {
+          next = patchItem(next, entry.id, { status: 'error', message: message ?? undefined, progress: 0 });
+        }
+        return next;
+      });
+      if (oversize.length > 0) {
+        toast({
+          variant: 'error',
+          title: 'Some files are too large',
+          description: `Per-song limit is ${maxFileBytes ? formatBytes(maxFileBytes) : 'the configured maximum'}. Oversize files were marked in the queue and not uploaded.`,
+        });
+      }
     },
-    [toast],
+    [toast, maxFileBytes],
   );
 
   const runUpload = useCallback(
@@ -86,6 +127,15 @@ export function UploadManager() {
       if (!client || !file) return;
       const controller = new AbortController();
       controllersRef.current.set(item.id, controller);
+      // B5: fail oversize files immediately — before reading metadata,
+      // reserving storage, or sending bytes. (uploadCloudTrack also
+      // checks the server-configured value before reserving.)
+      const sizeError = fileSizeLimitError(file.size, maxFileBytes);
+      if (sizeError) {
+        patch(item.id, { status: 'error', message: sizeError, progress: 0 });
+        controllersRef.current.delete(item.id);
+        return;
+      }
       try {
         patch(item.id, { status: 'reading-metadata', progress: 2, message: undefined });
         const extracted = await extractUploadMetadata(file);
@@ -100,6 +150,7 @@ export function UploadManager() {
           trackId: item.trackId,
           metadata,
           signal: controller.signal,
+          maxFileBytes,
           onProgress: (percent) =>
             patch(item.id, { status: 'uploading', progress: 8 + Math.round(percent * 0.85) }),
         });
@@ -120,7 +171,7 @@ export function UploadManager() {
       // item.progress in catch is stale by design (last rendered value);
       // cancelled items keep whatever progress the UI last showed.
     },
-    [cloud, patch, toast],
+    [cloud, patch, toast, maxFileBytes],
   );
 
   const uploadAll = useCallback(async () => {
@@ -178,7 +229,7 @@ export function UploadManager() {
             event.target.value = '';
           }}
         />
-        <p className="mt-3 text-xs text-dim">MP3, M4A, WAV, OGG, FLAC and more — up to 50 MB per song on the free plan. Files are private until you share them.</p>
+        <p className="mt-3 text-xs text-dim">MP3, M4A, WAV, OGG, FLAC and more — up to {maxFileBytes ? formatBytes(maxFileBytes) : '50 MB'} per song on the free plan. Files are private until you share them.</p>
       </div>
 
       {queue.items.length > 0 && (

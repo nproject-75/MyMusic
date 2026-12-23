@@ -20,7 +20,7 @@ import {
   retryItem,
   createUploadQueue,
 } from '../src/lib/cloud/uploadQueue';
-import { friendlyUploadError, hslToHex, uploadCloudTrack } from '../src/lib/cloud/uploadService';
+import { fileSizeLimitError, friendlyUploadError, hslToHex, uploadCloudTrack } from '../src/lib/cloud/uploadService';
 import { validateUsername, sanitizeUsername } from '../src/lib/cloud/username';
 
 /* ------------------------------------------------------------------ */
@@ -34,6 +34,7 @@ interface QueryResult {
 
 class FakeQuery {
   op = 'select';
+  private opSet = false;
   inserted: unknown;
   updated: unknown;
   table: string;
@@ -44,6 +45,12 @@ class FakeQuery {
     this.table = table;
   }
   private record(method: string, args: unknown[]) {
+    // Record the first verb only: `.insert(row).select('*')` stays 'insert',
+    // `.select('*').eq(...).single()` stays 'select'.
+    if (!this.opSet && (method === 'insert' || method === 'select')) {
+      this.op = method;
+      this.opSet = true;
+    }
     this.client.log.push({ table: this.table, method, args });
     return this;
   }
@@ -76,6 +83,10 @@ class FakeClient implements CloudClient {
   rpcResponder: (fn: string) => QueryResult = () => ({ data: null, error: null });
   invokeResponder: () => QueryResult = () => ({ data: null, error: { message: 'not deployed' } });
   signedUrlResponder: () => QueryResult = () => ({ data: { signedUrl: 'https://signed.example/x' }, error: null });
+  /** Hooks for upload-orchestration tests (B1/B5 regressions). */
+  existingTrack: unknown = null;
+  appConfigRows: unknown = null;
+  insertResponder: ((query: FakeQuery) => QueryResult | null) | null = null;
 
   respond(table: string, q: FakeQuery): QueryResult {
     return this.responder(table, q);
@@ -93,6 +104,8 @@ class FakeClient implements CloudClient {
       return {
         remove: async (paths: unknown) => {
           client.storageLog.push({ bucket, method: 'remove', args: [paths] });
+          // Keep the fake bucket in sync so 409-retry behaviour is observable.
+          for (const p of (paths as string[]) ?? []) FakeXHR.existingObjects.delete(p);
           return { data: [], error: null };
         },
         list: async (...args: unknown[]) => {
@@ -330,6 +343,8 @@ describe('sharing service (fake client)', () => {
 class FakeXHR {
   static instances: FakeXHR[] = [];
   static failWithStatus: number | null = null;
+  /** Object keys already present in the fake bucket (for the B1 409 loop). */
+  static existingObjects = new Set<string>();
   upload: { onprogress: ((e: { loaded: number; total: number; lengthComputable: boolean }) => void) | null } = { onprogress: null };
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
@@ -354,9 +369,17 @@ class FakeXHR {
   }
   send(_body: unknown) {
     this.upload.onprogress?.({ loaded: 50, total: 100, lengthComputable: true });
+    const key = decodeURIComponent(this.url.split('/object/music/')[1] ?? '');
     if (FakeXHR.failWithStatus) {
       this.status = FakeXHR.failWithStatus;
       this.responseText = 'denied by policy';
+    } else if (FakeXHR.existingObjects.has(key)) {
+      // Real Storage with x-upsert:false rejects a second PUT to the same path.
+      this.status = 409;
+      this.responseText = '{"statusCode":"409","error":"Duplicate","message":"The resource already exists"}';
+    } else {
+      this.status = 200;
+      FakeXHR.existingObjects.add(key);
     }
     this.onload?.();
   }
@@ -371,6 +394,7 @@ describe('cloud upload orchestration', () => {
   function setup() {
     FakeXHR.instances = [];
     FakeXHR.failWithStatus = null;
+    FakeXHR.existingObjects = new Set<string>();
     vi.stubGlobal('XMLHttpRequest', FakeXHR);
     const client = new FakeClient();
     client.rpcResponder = (fn) =>
@@ -378,7 +402,17 @@ describe('cloud upload orchestration', () => {
         ? { data: { id: 'res-1', status: 'held' }, error: null }
         : { data: null, error: null };
     client.responder = (table, query) => {
+      if (table === 'app_config') {
+        return { data: client.appConfigRows ?? [], error: null };
+      }
       if (table === 'tracks') {
+        if (query.op === 'select') {
+          return client.existingTrack
+            ? { data: client.existingTrack, error: null }
+            : { data: null, error: { message: 'JSON object requested, no rows', code: 'PGRST116' } };
+        }
+        const hooked = client.insertResponder?.(query);
+        if (hooked) return hooked;
         return { data: { ...(query.inserted as object), created_at: '2026-01-01T00:00:00Z' }, error: null };
       }
       return { data: [], error: null };
@@ -419,6 +453,88 @@ describe('cloud upload orchestration', () => {
     await expect(
       uploadCloudTrack(client, { file, trackId: '44444444-4444-4444-4444-444444444444', metadata: meta }),
     ).rejects.toThrow(/nearly full/);
+    expect(FakeXHR.instances).toHaveLength(0);
+    vi.unstubAllGlobals();
+  });
+
+  it('B1 regression: retry after a finalize failure does not loop on the existing object', async () => {
+    const { client, file } = setup();
+    const trackId = '55555555-5555-5555-5555-555555555555';
+    // First attempt: bytes upload fine, the tracks-row insert fails.
+    let inserts = 0;
+    client.insertResponder = () => {
+      inserts += 1;
+      return inserts === 1
+        ? { data: null, error: { message: 'check constraint violated' } }
+        : null;
+    };
+    await expect(uploadCloudTrack(client, { file, trackId, metadata: meta })).rejects.toThrow();
+    // The orphaned object must have been cleared, so retrying the SAME
+    // trackId (what the queue's Retry button does) can succeed instead of
+    // failing forever with Storage 409 "already exists".
+    const row = await uploadCloudTrack(client, { file, trackId, metadata: meta });
+    expect(row.storage_path).toBe(`user-1/${trackId}`);
+    expect(client.storageLog.filter((e) => e.method === 'remove').length).toBeGreaterThan(0);
+    expect(client.rpcLog.map((r) => r.fn)).toEqual(
+      expect.arrayContaining(['reserve_storage', 'release_reservation', 'reserve_storage']),
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('B1 regression: a retry clears a stale object left by a pre-fix failed finalize', async () => {
+    const { client, file } = setup();
+    const trackId = '66666666-6666-6666-6666-666666666666';
+    FakeXHR.existingObjects.add(`user-1/${trackId}`);
+    const row = await uploadCloudTrack(client, { file, trackId, metadata: meta });
+    expect(row.storage_path).toBe(`user-1/${trackId}`);
+    vi.unstubAllGlobals();
+  });
+
+  it('B1 regression: insert response lost but row committed returns the existing track', async () => {
+    const { client, file } = setup();
+    const trackId = '77777777-7777-7777-7777-777777777777';
+    const committed = { id: trackId, owner_id: 'user-1', title: 'Song', storage_path: `user-1/${trackId}` };
+    let selects = 0;
+    client.insertResponder = () => {
+      client.existingTrack = committed;
+      return { data: null, error: { message: 'network error' } };
+    };
+    client.responder = (table, query) => {
+      if (table === 'tracks' && query.op === 'insert') {
+        return { data: null, error: { message: 'network error' } };
+      }
+      if (table === 'tracks' && query.op === 'select') {
+        selects += 1;
+        return selects === 1
+          ? { data: null, error: { message: 'no rows', code: 'PGRST116' } }
+          : { data: committed, error: null };
+      }
+      if (table === 'app_config') return { data: [], error: null };
+      return { data: [], error: null };
+    };
+    const row = await uploadCloudTrack(client, { file, trackId, metadata: meta });
+    expect(row).toEqual(committed);
+    // Must NOT delete the object belonging to the committed row.
+    expect(client.storageLog.filter((e) => e.method === 'remove')).toHaveLength(0);
+    vi.unstubAllGlobals();
+  });
+
+  it('B5 helper: fileSizeLimitError enforces the configured max, tolerates unknown limits', () => {
+    expect(fileSizeLimitError(50, 50)).toBeNull();
+    expect(fileSizeLimitError(49, 50)).toBeNull();
+    expect(fileSizeLimitError(51, 50)).toMatch(/larger than the .* per-song limit/);
+    expect(fileSizeLimitError(10 ** 9, null)).toBeNull();
+    expect(fileSizeLimitError(10 ** 9, undefined)).toBeNull();
+    expect(fileSizeLimitError(10 ** 9, 0)).toBeNull();
+  });
+
+  it('B5 regression: a file over the server-configured max is rejected before reserve/upload', async () => {
+    const { client, file } = setup(); // file is 100 bytes
+    client.appConfigRows = [{ max_file_bytes: 50 }];
+    await expect(
+      uploadCloudTrack(client, { file, trackId: '88888888-8888-8888-8888-888888888888', metadata: meta }),
+    ).rejects.toThrow(/50 B|exceeds|larger/i);
+    expect(client.rpcLog).toHaveLength(0);
     expect(FakeXHR.instances).toHaveLength(0);
     vi.unstubAllGlobals();
   });
