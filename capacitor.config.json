@@ -1,0 +1,9 @@
+{
+  "appId": "app.mymusic.mobile",
+  "appName": "MyMusic",
+  "webDir": "dist",
+  "backgroundColor": "#07070a",
+  "server": {
+    "androidScheme": "https"
+  }
+}

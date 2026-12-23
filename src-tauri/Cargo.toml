@@ -1,0 +1,19 @@
+[package]
+name = "mymusic"
+version = "2.0.0"
+description = "MyMusic — private, offline-first music library and player (Tauri shell)"
+authors = ["MyMusic"]
+edition = "2021"
+
+# `rlib` + mobile crate types keep a future Tauri mobile (iOS/Android)
+# fallback build possible from this same shell code.
+[lib]
+name = "mymusic_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde_json = "1"
