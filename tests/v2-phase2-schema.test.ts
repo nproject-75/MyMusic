@@ -81,6 +81,9 @@ describe('MyMusic V2 Phase 2 migration (static invariants)', () => {
     const source = readFileSync(fnPath, 'utf8');
     expect(source).toContain('ALLOWED_ORIGINS');
     expect(source).toContain('isAllowedOrigin');
+    // Native shell origins are built in; deployed web origins still need the secret.
+    expect(source).toContain('capacitor://localhost');
+    expect(source).toContain('tauri.localhost');
     expect(source).not.toContain("?? '*'");
     expect(source).not.toContain('Access-Control-Allow-Origin\': \'*\'');
     // Authorization gate must remain: bearer token required, visibility

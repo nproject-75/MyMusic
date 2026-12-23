@@ -34,8 +34,26 @@ function allowedOrigins(): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Well-known native-shell origins (Tauri 2 desktop/mobile webviews and
+ * Capacitor). These are always allowed: a web page in a browser cannot
+ * spoof an Origin of `capacitor://localhost` / `tauri.localhost` — the
+ * browser sets Origin itself — so treating the shells' fixed origins as
+ * trusted does not weaken the browser allowlist. Deployed web origins
+ * still require the ALLOWED_ORIGINS secret above.
+ */
+const NATIVE_SHELL_ORIGINS = [
+  'http://tauri.localhost', // Tauri (Windows webview)
+  'https://tauri.localhost', // Tauri (macOS/Linux/mobile webview)
+  'tauri://localhost', // Tauri legacy/custom-scheme deployments
+  'capacitor://localhost', // Capacitor (iOS scheme / Android default)
+  'https://localhost', // Capacitor Android with androidScheme=https
+  'http://localhost', // Capacitor Android with androidScheme=http / dev
+];
+
 function isAllowedOrigin(origin: string): boolean {
   if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return true;
+  if (NATIVE_SHELL_ORIGINS.includes(origin)) return true;
   return allowedOrigins().includes(origin);
 }
 
