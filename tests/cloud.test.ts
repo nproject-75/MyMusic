@@ -22,6 +22,7 @@ import {
 } from '../src/lib/cloud/uploadQueue';
 import { fileSizeLimitError, friendlyUploadError, hslToHex, uploadCloudTrack } from '../src/lib/cloud/uploadService';
 import { validateUsername, sanitizeUsername } from '../src/lib/cloud/username';
+import { resolveSupabaseConfig, getSupabaseConfig } from '../src/lib/runtimeConfig';
 
 /* ------------------------------------------------------------------ */
 /* Fake cloud client                                                   */
@@ -220,7 +221,8 @@ describe('hslToHex + upload error mapping', () => {
   it('maps quota/reservation errors to friendly messages', () => {
     expect(friendlyUploadError(new Error('personal_quota_exceeded: x'))).toMatch(/quota/);
     expect(friendlyUploadError(new Error('provider_capacity_exceeded'))).toMatch(/nearly full/);
-    expect(friendlyUploadError(new Error('file size 9 exceeds max_file_bytes 5'))).toMatch(/50 MB/);
+    expect(friendlyUploadError(new Error('file size 9 exceeds max_file_bytes 5'))).toMatch(/per-song upload limit/);
+    expect(friendlyUploadError(new Error('file size 9 exceeds max_file_bytes 5'))).not.toMatch(/50 MB/);
   });
 });
 
@@ -523,6 +525,10 @@ describe('cloud upload orchestration', () => {
     expect(fileSizeLimitError(50, 50)).toBeNull();
     expect(fileSizeLimitError(49, 50)).toBeNull();
     expect(fileSizeLimitError(51, 50)).toMatch(/larger than the .* per-song limit/);
+    // Exact audit example: 63 MiB file vs server-configured 50 MiB max.
+    expect(fileSizeLimitError(63 * 1024 * 1024, 52428800)).toBe(
+      'This file is larger than the 50 MB per-song limit (63 MB). Choose a smaller file.',
+    );
     expect(fileSizeLimitError(10 ** 9, null)).toBeNull();
     expect(fileSizeLimitError(10 ** 9, undefined)).toBeNull();
     expect(fileSizeLimitError(10 ** 9, 0)).toBeNull();
@@ -537,5 +543,38 @@ describe('cloud upload orchestration', () => {
     expect(client.rpcLog).toHaveLength(0);
     expect(FakeXHR.instances).toHaveLength(0);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('runtime config resolution (native shells + build-time)', () => {
+  it('runtime values win per-field over build-time values', () => {
+    expect(
+      resolveSupabaseConfig(
+        { supabaseUrl: 'https://runtime.example', supabaseAnonKey: 'runtime-key' },
+        { url: 'https://build.example', anonKey: 'build-key' },
+      ),
+    ).toEqual({ url: 'https://runtime.example', anonKey: 'runtime-key', source: 'window' });
+    expect(
+      resolveSupabaseConfig({ supabaseUrl: 'https://runtime.example' }, { url: 'https://build.example', anonKey: 'build-key' }),
+    ).toEqual({ url: 'https://runtime.example', anonKey: 'build-key', source: 'mixed' });
+    expect(resolveSupabaseConfig(undefined, { url: 'https://build.example', anonKey: 'build-key' })).toEqual({
+      url: 'https://build.example', anonKey: 'build-key', source: 'build',
+    });
+    expect(resolveSupabaseConfig(undefined, {})).toEqual({ url: null, anonKey: null, source: 'none' });
+    expect(resolveSupabaseConfig({ supabaseUrl: '  ', supabaseAnonKey: 42 }, { url: '', anonKey: null })).toEqual({
+      url: null, anonKey: null, source: 'none',
+    });
+  });
+
+  it('getSupabaseConfig reads window.__MYMUSIC_ENV__ when a shell injects it', () => {
+    const g = globalThis as { __MYMUSIC_ENV__?: unknown };
+    g.__MYMUSIC_ENV__ = { supabaseUrl: 'https://shell.example', supabaseAnonKey: 'shell-key' };
+    try {
+      const cfg = getSupabaseConfig();
+      expect(cfg.url).toBe('https://shell.example');
+      expect(cfg.anonKey).toBe('shell-key');
+    } finally {
+      delete g.__MYMUSIC_ENV__;
+    }
   });
 });

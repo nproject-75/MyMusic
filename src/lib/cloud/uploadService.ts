@@ -117,7 +117,11 @@ export function friendlyUploadError(error: unknown): string {
     return 'Cloud storage for this project is nearly full, so this upload was not started.';
   }
   if (message.includes('max_file_bytes')) {
-    return 'This file is larger than the 50 MB per-upload limit.';
+    // No hardcoded number here: the authoritative limit is the
+    // server-configured app_config.max_file_bytes, which the client-side
+    // pre-check (fileSizeLimitError) formats dynamically. This fallback
+    // only fires when that pre-check could not load the config.
+    return 'This file is larger than the per-song upload limit for this project.';
   }
   if (message.includes('reservation')) {
     return 'Your upload slot expired. Please retry the upload.';

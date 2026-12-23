@@ -34,6 +34,10 @@ describe('formatting helpers', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(5 * 1024 * 1024)).toBe('5 MB');
     expect(formatBytes(1.5 * 1024 ** 3)).toBe('1.5 GB');
+    // UI copy consistency: the FREE-plan server max (52428800 bytes) and a
+    // 63 MiB file must render exactly as the upload-limit messages quote.
+    expect(formatBytes(52428800)).toBe('50 MB');
+    expect(formatBytes(63 * 1024 * 1024)).toBe('63 MB');
   });
 
   it('clamps and truncates', () => {

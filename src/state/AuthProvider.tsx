@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { getSupabase, isCloudConfigured } from '../lib/cloud/client';
+import { getSupabase } from '../lib/cloud/client';
 import { validateUsername } from '../lib/cloud/username';
 import type { FriendProfile } from '../lib/cloud/types';
 import { getMyProfile } from '../lib/cloud/profileService';
@@ -82,7 +82,9 @@ export function AuthProvider({
   cloudClientOverride?: CloudClient | null;
 }) {
   const supabase = clientOverride !== undefined ? clientOverride : getSupabase();
-  const configured = clientOverride !== undefined ? supabase !== null : isCloudConfigured;
+  // getSupabase() already resolves runtime (window.__MYMUSIC_ENV__) over
+  // build-time env, so "configured" simply means a client exists.
+  const configured = supabase !== null;
   const [user, setUser] = useState<AuthUser | null>(null);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [profile, setProfile] = useState<FriendProfile | null>(null);

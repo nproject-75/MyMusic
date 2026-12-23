@@ -229,7 +229,7 @@ export function UploadManager() {
             event.target.value = '';
           }}
         />
-        <p className="mt-3 text-xs text-dim">MP3, M4A, WAV, OGG, FLAC and more — up to {maxFileBytes ? formatBytes(maxFileBytes) : '50 MB'} per song on the free plan. Files are private until you share them.</p>
+        <p className="mt-3 text-xs text-dim">MP3, M4A, WAV, OGG, FLAC and more — up to {maxFileBytes ? formatBytes(maxFileBytes) : 'the configured limit'} per song. Files are private until you share them.</p>
       </div>
 
       {queue.items.length > 0 && (
