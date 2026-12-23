@@ -349,7 +349,13 @@ export function recentlyPlayedTracks(tracks: Track[], plays: PlayRecord[], limit
   const byId = new Map(tracks.map((track) => [track.id, track]));
   const seen = new Set<string>();
   const result: { track: Track; playedAt: number }[] = [];
-  const ordered = [...plays].sort((a, b) => b.playedAt - a.playedAt);
+  // `recordPlay` timestamps have millisecond precision, so two plays can share
+  // a `playedAt`. Fall back to the auto-increment id to keep the order stable
+  // and deterministic: within a tie, the most recently written record wins.
+  const ordered = [...plays].sort((a, b) => {
+    if (b.playedAt !== a.playedAt) return b.playedAt - a.playedAt;
+    return (b.id ?? 0) - (a.id ?? 0);
+  });
   for (const play of ordered) {
     if (seen.has(play.trackId)) continue;
     seen.add(play.trackId);
