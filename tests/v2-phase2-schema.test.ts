@@ -71,6 +71,25 @@ describe('MyMusic V2 Phase 2 migration (static invariants)', () => {
     expect(avatarPolicies.some((p) => p.includes('to anon'))).toBe(false);
   });
 
+  it('S6: revokes direct EXECUTE on expire_stale_reservations from authenticated (migration 07)', () => {
+    const sql = sqlOf('revoke_expire_stale_reservations');
+    expect(sql).toContain('revoke execute on function public.expire_stale_reservations() from authenticated');
+  });
+
+  it('S5: playback-url uses an Origin allowlist (never *), auth+RLS checks preserved', () => {
+    const fnPath = path.join(process.cwd(), 'supabase', 'functions', 'playback-url', 'index.ts');
+    const source = readFileSync(fnPath, 'utf8');
+    expect(source).toContain('ALLOWED_ORIGINS');
+    expect(source).toContain('isAllowedOrigin');
+    expect(source).not.toContain("?? '*'");
+    expect(source).not.toContain('Access-Control-Allow-Origin\': \'*\'');
+    // Authorization gate must remain: bearer token required, visibility
+    // re-checked as the user before minting.
+    expect(source).toContain("startsWith('Bearer ')");
+    expect(source).toContain('403');
+    expect(source).toContain('SUPABASE_SERVICE_ROLE_KEY');
+  });
+
   it('ships the playback-url Edge Function with a 60s server-side TTL', () => {
     const fnPath = path.join(process.cwd(), 'supabase', 'functions', 'playback-url', 'index.ts');
     expect(existsSync(fnPath)).toBe(true);

@@ -14,13 +14,42 @@
 
 const TTL_SECONDS = 60;
 
+/**
+ * S5: browser-origin allowlist. `ALLOWED_ORIGINS` is a comma-separated
+ * function secret (e.g. "https://mymusic.example.com,https://www.mymusic.example.com").
+ * Localhost origins are always allowed for development. When the secret
+ * is unset, only localhost origins receive an Access-Control-Allow-Origin
+ * header (fail-closed for browsers).
+ *
+ * IMPORTANT: CORS is NOT authorization. This only stops browsers from
+ * reading responses cross-origin. The real gate below — a valid user JWT
+ * plus the RLS visibility re-check as the caller — is unchanged and
+ * applies to every request regardless of Origin.
+ */
+function allowedOrigins(): string[] {
+  const raw = Deno.env.get('ALLOWED_ORIGINS') ?? '';
+  return raw
+    .split(',')
+    .map((s) => s.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+}
+
+function isAllowedOrigin(origin: string): boolean {
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return true;
+  return allowedOrigins().includes(origin);
+}
+
 function corsHeaders(req: Request): HeadersInit {
-  return {
-    'Access-Control-Allow-Origin': req.headers.get('Origin') ?? '*',
+  const headers: Record<string, string> = {
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     Vary: 'Origin',
   };
+  const origin = req.headers.get('Origin');
+  if (origin && isAllowedOrigin(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  }
+  return headers;
 }
 
 function json(req: Request, status: number, body: unknown): Response {
