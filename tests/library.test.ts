@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, DEFAULT_SETTINGS, ensureSettings, loadSettings, resetDatabase, saveSettings } from '../src/lib/db';
 import {
   addTracksToPlaylist,
@@ -139,6 +139,51 @@ describe('play history', () => {
     const plays = await db.plays.orderBy('playedAt').toArray();
     expect(plays).toHaveLength(3);
     const recent = recentlyPlayedTracks(tracks, plays);
+    expect(recent.map((entry) => entry.track.id)).toEqual([a.id, b.id]);
+  });
+
+  it('breaks playedAt ties deterministically using the newest play record id', async () => {
+    const a = await seed();
+    const b = await seed();
+    const base = 1_700_000_000_000;
+
+    // a was played, then b and a again in the same millisecond: a's newest
+    // play (highest id) must win the tie, keeping a ahead of b.
+    await db.plays.bulkAdd([
+      { trackId: a.id, playedAt: base },
+      { trackId: b.id, playedAt: base + 1 },
+      { trackId: a.id, playedAt: base + 1 },
+    ]);
+
+    const plays = await db.plays.toArray();
+    expect(plays).toHaveLength(3);
+    expect(plays[0].id).toBeLessThan(plays[1].id!);
+    expect(plays[1].id).toBeLessThan(plays[2].id!);
+    expect(plays[1].playedAt).toBe(plays[2].playedAt);
+
+    const recent = recentlyPlayedTracks(await db.tracks.toArray(), plays);
+    expect(recent.map((entry) => entry.track.id)).toEqual([a.id, b.id]);
+  });
+
+  it('keeps play counts stable when the clock does not advance', async () => {
+    const a = await seed();
+    const b = await seed();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      await recordPlay(a.id);
+      await recordPlay(b.id);
+      await recordPlay(a.id);
+    } finally {
+      clock.mockRestore();
+    }
+
+    const tracks = await db.tracks.toArray();
+    expect(tracks.find((track) => track.id === a.id)?.playCount).toBe(2);
+    expect(tracks.find((track) => track.id === b.id)?.playCount).toBe(1);
+    expect(tracks.every((track) => track.lastPlayedAt === now)).toBe(true);
+
+    const recent = recentlyPlayedTracks(tracks, await db.plays.toArray());
     expect(recent.map((entry) => entry.track.id)).toEqual([a.id, b.id]);
   });
 
