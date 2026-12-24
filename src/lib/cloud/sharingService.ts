@@ -2,6 +2,7 @@ import type {
   AppConfigRow,
   CloudClient,
   CloudTrackRow,
+  PublicCloudTrackRow,
   QuotaCounterRow,
   SharedTrackRow,
 } from './types';
@@ -23,6 +24,22 @@ export async function listMyTracks(client: CloudClient, userId: string): Promise
   const data = await unwrap<CloudTrackRow[]>(
     client.from('tracks').select('*').eq('owner_id', userId).order('created_at', { ascending: false }),
     'Your uploaded songs could not be loaded.',
+  );
+  return data ?? [];
+}
+
+/**
+ * The owner-public catalogue (public.cloud_tracks). Works with the anon
+ * key and no session: RLS allows SELECT for everyone, so visitors load the
+ * cloud library read-only and never see a login prompt.
+ */
+export async function listPublicCloudTracks(client: CloudClient): Promise<PublicCloudTrackRow[]> {
+  const data = await unwrap<PublicCloudTrackRow[]>(
+    client
+      .from('cloud_tracks')
+      .select('id, title, artist, album, year, genre, duration, fingerprint, file_size, storage_path, artwork_path, created_at')
+      .order('created_at', { ascending: false }),
+    'The cloud library could not be loaded.',
   );
   return data ?? [];
 }

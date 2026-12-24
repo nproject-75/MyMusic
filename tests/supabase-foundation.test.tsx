@@ -119,6 +119,9 @@ describe('App rendering with and without cloud config', () => {
 
     expect(await screen.findByText('Your music, beautifully yours.')).toBeTruthy();
     expect((await screen.findAllByText('Cloud V2 Mode')).length).toBeGreaterThan(0);
+    // Visitors never see a login prompt in the main UI; owner sign-in
+    // lives discreetly in Settings (Owner login, magic link).
+    expect(screen.queryByRole('link', { name: /sign in/i })).toBeNull();
   });
 
   it('exposes disabled cloud state when signed out without config', async () => {
@@ -139,7 +142,9 @@ describe('App rendering with and without cloud config', () => {
   });
 
   it('exposes enabled cloud state after config resolves', async () => {
-    stubCloudConfig();
+    // Loopback discard port: the anon public-catalogue fetch fails fast
+    // (connection refused) instead of hanging on a fake remote host.
+    stubCloudConfig('http://127.0.0.1:9');
     vi.stubEnv('VITE_SUPABASE_OWNER_USER_ID', OWNER_ID);
     render(
       <AuthProvider>
@@ -149,12 +154,14 @@ describe('App rendering with and without cloud config', () => {
       </AuthProvider>,
     );
 
-    await waitFor(() =>
-      expect(screen.getByTestId('cloud-state').textContent).toBe(
-        'ready:enabled:no-session:not-owner',
-      ),
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('cloud-state').textContent).toBe(
+          'ready:enabled:no-session:not-owner',
+        ),
+      { timeout: 6000 },
     );
-  });
+  }, 10000);
 
   it('marks only the configured owner user as owner', async () => {
     // An invalid URL keeps CloudProvider's real client null (no network),

@@ -1,13 +1,19 @@
 import { ArrowDownAZ, ArrowUpDown, Heart, Music4, Play, Search, Shuffle, UploadCloud, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { TrackList } from '../components/library/TrackList';
+import { CloudTrackList } from '../components/cloud/CloudTrackList';
 import { PageHeader } from '../components/layout/PageHeader';
+import { publicCloudRowToTrack } from '../lib/cloud/adapter';
+import type { PublicCloudTrackRow } from '../lib/cloud/types';
+import { useCloudOptional } from '../state/CloudProvider';
 import { EmptyState } from '../components/ui/EmptyState';
 import { searchTracks, sortTracks, type SortDirection, type SortKey } from '../lib/library';
 import { cn, formatDurationLong, pluralize } from '../lib/utils';
 import { useLibrary } from '../state/LibraryProvider';
 import { usePlayer } from '../state/PlayerProvider';
 import { useUI } from '../state/UIProvider';
+
+const EMPTY_PUBLIC_ROWS: PublicCloudTrackRow[] = [];
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'addedAt', label: 'Date added' },
@@ -20,6 +26,9 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 
 export default function SongsPage() {
   const { tracks } = useLibrary();
+  const cloud = useCloudOptional();
+  const publicRows = cloud?.publicRows ?? EMPTY_PUBLIC_ROWS;
+  const cloudTracks = useMemo(() => publicRows.map(publicCloudRowToTrack), [publicRows]);
   const player = usePlayer();
   const ui = useUI();
   const [query, setQuery] = useState('');
@@ -51,7 +60,7 @@ export default function SongsPage() {
     setAlbumFilter('all');
   };
 
-  if (tracks.length === 0) {
+  if (tracks.length === 0 && cloudTracks.length === 0) {
     return (
       <div>
         <PageHeader eyebrow="Library" title="All Songs" />
@@ -77,7 +86,7 @@ export default function SongsPage() {
         title="All Songs"
         subtitle={
           <>
-            {tracks.length} {pluralize(tracks.length, 'song')} · {formatDurationLong(tracks.reduce((sum, track) => sum + track.duration, 0))}
+            {tracks.length + cloudTracks.length} {pluralize(tracks.length + cloudTracks.length, 'song')} · {formatDurationLong(tracks.reduce((sum, track) => sum + track.duration, 0) + cloudTracks.reduce((sum, track) => sum + track.duration, 0))}
             {hasFilters && ` · showing ${filtered.length}`}
           </>
         }
@@ -198,7 +207,7 @@ export default function SongsPage() {
       <div className="mt-4">
         {filtered.length > 0 ? (
           <TrackList tracks={filtered} origin={{ label: 'All songs', href: '/songs' }} />
-        ) : (
+        ) : tracks.length > 0 ? (
           <EmptyState
             icon={<Search size={24} />}
             title="No songs match those filters"
@@ -209,8 +218,20 @@ export default function SongsPage() {
               </button>
             }
           />
-        )}
+        ) : null}
       </div>
+
+      {cloudTracks.length > 0 && (
+        <section className="mt-8" aria-label="Cloud library">
+          <h2 className="text-sm font-semibold">Cloud library</h2>
+          <p className="mt-1 text-xs leading-relaxed text-dim">
+            Songs shared by the library owner. Read-only for visitors — songs you import yourself stay on this device.
+          </p>
+          <div className="mt-3">
+            <CloudTrackList items={cloudTracks.map((track) => ({ track }))} queueLabel="Cloud library" />
+          </div>
+        </section>
+      )}
     </div>
   );
 }

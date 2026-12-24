@@ -9,17 +9,18 @@ import {
   type ReactNode,
 } from 'react';
 import { getCloudClient } from '../lib/cloud/client';
-import { cloudRowToTrack, fromCloudTrackId, toCloudTrackId } from '../lib/cloud/adapter';
+import { cloudRowToTrack, fromCloudTrackId, publicCloudRowToTrack, publicStorageUrl, toCloudTrackId } from '../lib/cloud/adapter';
 import { SignedUrlCache } from '../lib/cloud/signedUrlCache';
 import { getPlaybackUrl } from '../lib/cloud/streamingService';
 import {
   listMyFavoriteTrackIds,
   listMyTracks,
+  listPublicCloudTracks,
   listSharedWithMe,
   logCloudPlay as logPlayRequest,
   setCloudFavorite,
 } from '../lib/cloud/sharingService';
-import type { CloudClient, CloudTrackRow, SharedTrackRow } from '../lib/cloud/types';
+import type { CloudClient, CloudTrackRow, PublicCloudTrackRow, SharedTrackRow } from '../lib/cloud/types';
 import type { Track } from '../types';
 import { useAuthOptional, type AuthSession } from './AuthProvider';
 
@@ -31,12 +32,15 @@ interface CloudContextValue {
   /** Current auth session, or null while signed out / in offline mode. */
   session: AuthSession | null;
   /**
-   * True only when the signed-in user matches the optionally configured
-   * VITE_SUPABASE_OWNER_USER_ID. This is a UI hint and fails closed when
-   * unset; Postgres RLS remains the authorization boundary.
+   * True when the session JWT carries app_metadata.role = 'owner' (the
+   * claim migration 0001_init.sql trusts), or — as a legacy fallback —
+   * when the user matches VITE_SUPABASE_OWNER_USER_ID. UI hint only;
+   * Postgres RLS remains the authorization boundary.
    */
   isOwner: boolean;
   client: CloudClient | null;
+  /** Owner-public catalogue rows; loaded read-only for visitors too. */
+  publicRows: PublicCloudTrackRow[];
   ownRows: CloudTrackRow[];
   sharedRows: SharedTrackRow[];
   /** Adapted V1 tracks (local + cloud merged by the player). */
@@ -80,19 +84,45 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     typeof import.meta.env.VITE_SUPABASE_OWNER_USER_ID === 'string'
       ? import.meta.env.VITE_SUPABASE_OWNER_USER_ID.trim()
       : '';
-  const isOwner = Boolean(
-    sessionUserId && configuredOwnerUserId && sessionUserId === configuredOwnerUserId,
-  );
+  const isOwner =
+    session?.user.app_metadata?.role === 'owner' ||
+    Boolean(sessionUserId && configuredOwnerUserId && sessionUserId === configuredOwnerUserId);
 
+  const [publicRows, setPublicRows] = useState<PublicCloudTrackRow[]>([]);
   const [ownRows, setOwnRows] = useState<CloudTrackRow[]>([]);
   const [sharedRows, setSharedRows] = useState<SharedTrackRow[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
   const [ready, setReady] = useState(false);
   const urlCacheRef = useRef(new SignedUrlCache());
   const rowsByUuidRef = useRef(new Map<string, CloudTrackRow>());
+  const publicRowsByUuidRef = useRef(new Map<string, PublicCloudTrackRow>());
 
   const refresh = useCallback(async () => {
-    if (!client || !userId) {
+    if (!client) {
+      setPublicRows([]);
+      setOwnRows([]);
+      setSharedRows([]);
+      setFavoriteIds(new Set());
+      rowsByUuidRef.current.clear();
+      publicRowsByUuidRef.current.clear();
+      setReady(true);
+      return;
+    }
+    // Owner-public catalogue: readable by anon visitors (no login prompt),
+    // so it loads whether or not anyone is signed in. A missing table on
+    // older projects must never break the signed-in lists below, and a
+    // blackholed network must not leave `ready` pending forever.
+    let publicTimer: ReturnType<typeof setTimeout> | undefined;
+    const publicWithTimeout = await Promise.race([
+      listPublicCloudTracks(client).catch(() => [] as PublicCloudTrackRow[]),
+      new Promise<PublicCloudTrackRow[]>((resolve) => {
+        publicTimer = setTimeout(() => resolve([]), 3000);
+      }),
+    ]);
+    if (publicTimer) clearTimeout(publicTimer);
+    setPublicRows(publicWithTimeout);
+    publicRowsByUuidRef.current = new Map(publicWithTimeout.map((row) => [row.id, row]));
+    if (!userId) {
       setOwnRows([]);
       setSharedRows([]);
       setFavoriteIds(new Set());
@@ -139,17 +169,35 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       map.set(row.id, track);
       map.set(toCloudTrackId(row.id), track);
     }
+    // Public catalogue rows join the same player-ready map (read-only for
+    // visitors). Signed-in own/shared rows win on any id collision.
+    for (const row of publicRows) {
+      const track = publicCloudRowToTrack(row);
+      if (!map.has(row.id) && !map.has(track.id)) {
+        map.set(row.id, track);
+        map.set(track.id, track);
+      }
+    }
     return map;
-  }, [ownRows, sharedRows, favoriteIds]);
+  }, [ownRows, sharedRows, favoriteIds, publicRows]);
 
   const resolvePlaybackUrl = useCallback(
     async (cloudTrackUuid: string) => {
       if (!client) throw new Error('Cloud features are not configured.');
       const row = rowsByUuidRef.current.get(cloudTrackUuid);
-      if (!row) {
-        throw new Error('This song is no longer available to play. It may have been unshared or deleted.');
+      if (row) {
+        return getPlaybackUrl(client, urlCacheRef.current, cloudTrackUuid, row.storage_path);
       }
-      return getPlaybackUrl(client, urlCacheRef.current, cloudTrackUuid, row.storage_path);
+      // Owner-public rows live in the public-read bucket: stream them
+      // directly (no signed URL, no session needed for visitors).
+      const publicRow = publicRowsByUuidRef.current.get(cloudTrackUuid);
+      if (publicRow) {
+        return {
+          url: publicStorageUrl(client.storageBaseUrl, publicRow.storage_path),
+          expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+        };
+      }
+      throw new Error('This song is no longer available to play. It may have been unshared or deleted.');
     },
     [client],
   );
@@ -199,6 +247,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       session,
       isOwner,
       client,
+      publicRows,
       ownRows,
       sharedRows,
       tracksById,
@@ -209,7 +258,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       logCloudPlay,
       toggleFavorite,
     }),
-    [ready, isCloudEnabled, session, isOwner, client, ownRows, sharedRows, tracksById, favoriteIds, refresh, resolvePlaybackUrl, invalidatePlayback, logCloudPlay, toggleFavorite],
+    [ready, isCloudEnabled, session, isOwner, client, publicRows, ownRows, sharedRows, tracksById, favoriteIds, refresh, resolvePlaybackUrl, invalidatePlayback, logCloudPlay, toggleFavorite],
   );
 
   return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>;

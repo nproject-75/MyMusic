@@ -2,7 +2,8 @@
  * TypeScript types for the MyMusic Supabase schema.
  *
  * This mirrors the version-controlled migrations in supabase/migrations
- * (01 profiles/groups through 08 account deletion). Regenerate it from a
+ * (01 profiles/groups through 08 account deletion, plus the owner-public
+ * `cloud_tracks` table from the standalone 0001_init.sql). Regenerate it from a
  * linked staging project with the Supabase CLI when available:
  *
  *   supabase gen types typescript --project-id <staging-ref> > src/lib/database.types.ts
@@ -25,6 +26,51 @@ type Relationship = {
 export interface Database {
   public: {
     Tables: {
+      cloud_tracks: {
+        Row: {
+          id: string;
+          title: string;
+          artist: string;
+          album: string;
+          year: number | null;
+          genre: string | null;
+          duration: number;
+          fingerprint: string | null;
+          file_size: number;
+          storage_path: string;
+          artwork_path: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          title: string;
+          artist?: string;
+          album?: string;
+          year?: number | null;
+          genre?: string | null;
+          duration?: number;
+          fingerprint?: string | null;
+          file_size: number;
+          storage_path: string;
+          artwork_path?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          title?: string;
+          artist?: string;
+          album?: string;
+          year?: number | null;
+          genre?: string | null;
+          duration?: number;
+          fingerprint?: string | null;
+          file_size?: number;
+          storage_path?: string;
+          artwork_path?: string | null;
+          created_at?: string;
+        };
+        Relationships: Relationship[];
+      };
       profiles: {
         Row: {
           id: string;

@@ -140,7 +140,12 @@ def main() -> int:
     # makes any migration error abort the run loudly instead of silently
     # leaving a half-applied schema behind.
     server.psql("\\set ON_ERROR_STOP on\n" + HARNESS.read_text())
-    migration_files = sorted(MIGRATIONS.glob("*.sql"))
+    # 0001_init.sql is the standalone SQL-editor script for the owner-public
+    # model (public-read bucket). It intentionally conflicts with the
+    # legacy private-sharing history below, so it is not part of it.
+    migration_files = sorted(
+        p for p in MIGRATIONS.glob("*.sql") if p.name != "0001_init.sql"
+    )
     require(bool(migration_files), "no migrations found")
     for path in migration_files:
         print(f"applying {path.name}")

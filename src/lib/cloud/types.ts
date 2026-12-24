@@ -23,6 +23,26 @@ export interface CloudTrackRow {
   updated_at?: string;
 }
 
+/**
+ * Owner-public catalogue row (public.cloud_tracks, migration 0001_init.sql).
+ * Readable by anon visitors; only the owner-role JWT may write (RLS).
+ */
+export interface PublicCloudTrackRow {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  year: number | null;
+  genre: string | null;
+  /** Duration in seconds. */
+  duration: number;
+  fingerprint: string | null;
+  file_size: number;
+  storage_path: string;
+  artwork_path: string | null;
+  created_at: string;
+}
+
 export interface SharedTrackRow extends CloudTrackRow {
   owner_username: string | null;
   owner_display_name: string | null;

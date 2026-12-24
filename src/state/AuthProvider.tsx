@@ -18,6 +18,12 @@ import type { CloudClient } from '../lib/cloud/types';
 export interface AuthUser {
   id: string;
   email?: string;
+  /**
+   * Server-controlled Supabase app_metadata. The public catalogue trusts
+   * `app_metadata.role === 'owner'` (see migration 0001_init.sql); users
+   * cannot set this themselves.
+   */
+  app_metadata?: { role?: unknown; [key: string]: unknown };
 }
 
 /**
@@ -45,6 +51,8 @@ interface AuthContextValue {
   profile: FriendProfile | null;
   signUp: (args: { email: string; password: string; username: string; displayName: string }) => Promise<{ needsEmailConfirmation: boolean }>;
   signIn: (email: string, password: string) => Promise<void>;
+  /** Sends an email magic link (owner login from Settings). */
+  signInWithOtp: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   /** True between a PASSWORD_RECOVERY event and completing the reset. */
@@ -79,6 +87,7 @@ interface MinimalAuthClient {
     ) => { data: { subscription: { unsubscribe: () => void } } };
     signUp: (args: unknown) => Promise<{ data: { session: unknown }; error: { message: string } | null }>;
     signInWithPassword: (args: { email: string; password: string }) => Promise<{ error: { message: string } | null }>;
+    signInWithOtp?: (args: { email: string; options?: { emailRedirectTo?: string } }) => Promise<{ error: { message: string } | null }>;
     signOut: () => Promise<{ error: unknown }>;
     resetPasswordForEmail?: (email: string, opts?: { redirectTo?: string }) => Promise<{ error: { message: string } | null }>;
     updateUser?: (attrs: { password: string }) => Promise<{ error: { message: string } | null }>;
@@ -222,6 +231,20 @@ export function AuthProvider({
     [supabase],
   );
 
+  const signInWithOtp = useCallback(
+    async (email: string) => {
+      if (!supabase) throw new Error('Cloud features are not configured.');
+      if (!supabase.auth.signInWithOtp) throw new Error('Magic-link sign-in is not available in this build.');
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const { error } = await supabase.auth.signInWithOtp({
+        email: email.trim(),
+        options: { emailRedirectTo: `${origin}/settings` },
+      });
+      if (error) throw new Error(error.message);
+    },
+    [supabase],
+  );
+
   const signOut = useCallback(async () => {
     if (!supabase) return;
     await supabase.auth.signOut();
@@ -297,10 +320,10 @@ export function AuthProvider({
 
   const value = useMemo<AuthContextValue>(
     () => ({
-      configured, configDiagnostic, loading, session, user, profile, signUp, signIn, signOut, refreshProfile,
+      configured, configDiagnostic, loading, session, user, profile, signUp, signIn, signInWithOtp, signOut, refreshProfile,
       passwordRecovery, resetPassword, updatePassword, deleteAccount,
     }),
-    [configured, configDiagnostic, loading, session, user, profile, signUp, signIn, signOut, refreshProfile, passwordRecovery, resetPassword, updatePassword, deleteAccount],
+    [configured, configDiagnostic, loading, session, user, profile, signUp, signIn, signInWithOtp, signOut, refreshProfile, passwordRecovery, resetPassword, updatePassword, deleteAccount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

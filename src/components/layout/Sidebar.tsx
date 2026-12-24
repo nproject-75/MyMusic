@@ -15,7 +15,6 @@ import {
   CloudUpload,
   Share2,
   CircleUserRound,
-  LogIn,
 } from 'lucide-react';
 import { NavLink, Link } from 'react-router-dom';
 import { cn, formatDurationLong } from '../../lib/utils';
@@ -167,14 +166,9 @@ function SidebarContent({
             </div>
           </>
         )}
-        {auth?.configured && !auth.user && (
-          <>
-            <SectionLabel collapsed={collapsed}>Cloud</SectionLabel>
-            <div className="space-y-0.5">
-              <NavItem to="/login" label="Sign in" icon={LogIn} end={false} collapsed={collapsed} onNavigate={onNavigate} />
-            </div>
-          </>
-        )}
+        {/* Signed-out visitors get no login prompt here: the public cloud
+            library is read-only for them. Owner sign-in lives discreetly
+            in Settings (Owner login, email magic link). */}
 
         {!collapsed && playlists.length > 0 && (
           <>

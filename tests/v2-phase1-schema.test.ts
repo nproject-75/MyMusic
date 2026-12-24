@@ -56,7 +56,10 @@ describe('MyMusic V2 Phase 1 migrations (static invariants)', () => {
   it('ships version-controlled migrations in timestamp order', () => {
     const files = migrationFiles();
     expect(files.length).toBeGreaterThanOrEqual(5);
-    for (const file of files) {
+    // 0001_init.sql is the standalone SQL-editor script for the
+    // owner-public model, not part of the timestamped CLI history.
+    const timestamped = files.filter((file) => file !== '0001_init.sql');
+    for (const file of timestamped) {
       expect(file).toMatch(/^\d{14}_[a-z0-9_]+\.sql$/);
     }
     expect(files).toContain('20261223120001_profiles_and_groups.sql');

@@ -16,6 +16,7 @@ import {
 import { useRef, useState } from 'react';
 import { PageHeader } from '../components/layout/PageHeader';
 import { CloudModeBadge } from '../components/cloud/CloudModeBadge';
+import { OwnerLogin } from '../components/cloud/OwnerLogin';
 import { SupabaseConfigForm } from '../components/cloud/SupabaseConfigForm';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { useStorageInfo } from '../hooks/useStorageInfo';
@@ -167,6 +168,10 @@ export default function SettingsPage() {
             window.setTimeout(() => window.location.reload(), 600);
           }}
         />
+      </section>
+
+      <section className="mt-6 rounded-3xl bg-surface p-4 shadow-glass" aria-label="Owner login">
+        <OwnerLogin />
       </section>
 
       <Section title="Appearance" description="Choose how MyMusic looks. Dark is the default for late-night listening." icon={<Moon size={16} />}>
