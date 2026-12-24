@@ -221,6 +221,36 @@ bucket).
    If you ever serve `dist/` without the SW, add a catch-all rewrite to
    `/index.html` yourself.
 
+> **Note (this repo's deployment):** a stray duplicate Vercel project named
+> `mymusic` may exist under a different team/workspace. It is not linked to
+> this repository and can be safely deleted. The canonical project is
+> **`my-music`** (git-linked to this repo, production branch `main`) — it is
+> the one serving the live app.
+
+### Custom domain (optional)
+
+Serving the app from your own domain instead of `*.vercel.app` touches
+two places — Vercel (DNS) and Supabase (Auth). No rebuild is needed and
+the env vars from §7 do not change.
+
+1. In Vercel, open the **`my-music`** project → **Settings → Domains →
+   Add**, enter your domain (e.g. `music.example.com` or `example.com`)
+   and assign it to production (`main`).
+2. Add the DNS record Vercel shows you, at your registrar/DNS host:
+   - subdomain such as `music.example.com`: `CNAME` → `cname.vercel-dns.com`
+   - apex domain such as `example.com`: `A` → `76.76.21.21`
+
+   Wait until Vercel reports the domain as verified/valid (DNS
+   propagation can take minutes to a few hours).
+3. In the **production** Supabase project → **Authentication → URL
+   Configuration**:
+   - **Site URL**: `https://<your-domain>`
+   - **Redirect URLs**: add `https://<your-domain>/**` (keep the existing
+     `*.vercel.app/**` entries, and `http://localhost:5173/**` for local dev)
+4. Done — owner magic links and friend sign-ups now land on the custom
+   domain. The `*.vercel.app` production URL keeps working as well,
+   since it stays assigned to the same Vercel project.
+
 ## 9. Deploy to Netlify
 
 1. Import the repo in [Netlify](https://app.netlify.com/start)

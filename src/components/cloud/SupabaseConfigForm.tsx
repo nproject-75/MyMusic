@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from 'react';
+import { checkAnonKey } from '../../lib/cloud/anonKeyGuard';
+import { probeSupabaseConnection, type ConnectionProbeResult } from '../../lib/cloud/testConnection';
 import { clearLocalConfig, hasLocalConfig, readLocalConfig, saveLocalConfig } from '../../lib/runtimeConfig';
 import { useUI } from '../../state/UIProvider';
 
@@ -22,6 +24,9 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
   const [anonKey, setAnonKey] = useState('');
   const [saved, setSaved] = useState(() => hasLocalConfig());
   const [error, setError] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<ConnectionProbeResult | null>(null);
+  const keyVerdict = anonKey.trim() ? checkAnonKey(anonKey) : null;
 
   const notifyShell = () => window.dispatchEvent(new Event('mymusic:env-ready'));
 
@@ -33,8 +38,9 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
       setError('Enter a valid project URL, e.g. https://<staging-ref>.supabase.co');
       return;
     }
-    if (cleanKey.length < 10) {
-      setError('Enter the project anon key (Dashboard → Settings → API → anon public). Never paste the service-role key.');
+    const verdict = checkAnonKey(cleanKey);
+    if (!verdict.ok) {
+      setError(verdict.message);
       return;
     }
     try {
@@ -51,12 +57,42 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
     onSaved?.();
   };
 
+  const runTest = async () => {
+    setError(null);
+    setTestResult(null);
+    const cleanUrl = url.trim().replace(/\/$/, '');
+    const cleanKey = anonKey.trim();
+    if (!/^https?:\/\/.+\..+/.test(cleanUrl)) {
+      setTestResult({
+        ok: false,
+        reason: 'invalid-url',
+        message: 'Enter a valid project URL first, e.g. https://<project-ref>.supabase.co',
+      });
+      return;
+    }
+    if (!cleanKey) {
+      setTestResult({
+        ok: false,
+        reason: 'invalid-key-format',
+        message: 'Enter the anon key above to test it. The test never stores or logs the key.',
+      });
+      return;
+    }
+    setTesting(true);
+    try {
+      setTestResult(await probeSupabaseConnection(cleanUrl, cleanKey));
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const clear = () => {
     clearLocalConfig();
     setUrl('');
     setAnonKey('');
     setSaved(false);
     setError(null);
+    setTestResult(null);
     notifyShell();
     toast({ title: 'Saved Supabase config removed' });
     onSaved?.();
@@ -87,14 +123,40 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
           onChange={(e) => setAnonKey(e.target.value)}
           autoComplete="off"
         />
+        {keyVerdict && !keyVerdict.ok && (
+          <p className="mt-1.5 text-xs text-red-300" role="alert">{keyVerdict.message}</p>
+        )}
+        {keyVerdict?.ok && (
+          <p className="mt-1.5 text-xs text-emerald-300">Looks like a valid publishable/anon key.</p>
+        )}
       </div>
       {error && <p className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-300">{error}</p>}
+      {testResult && (
+        <p
+          role="status"
+          className={
+            testResult.ok
+              ? 'rounded-xl bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200'
+              : 'rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-300'
+          }
+        >
+          {testResult.ok ? 'PASS — ' : 'FAIL — '}{testResult.message}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="submit"
           className="rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-white shadow-glow"
         >
           Save on this device
+        </button>
+        <button
+          type="button"
+          onClick={() => void runTest()}
+          disabled={testing}
+          className="rounded-full bg-surface px-4 py-2 text-sm font-semibold text-ink shadow-glass disabled:opacity-60"
+        >
+          {testing ? 'Testing…' : 'Test connection'}
         </button>
         {saved && (
           <button
