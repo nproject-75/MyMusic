@@ -124,7 +124,7 @@ export default function HomePage() {
           </h1>
           <p className="mt-1.5 text-[13px] text-dim">
             {tracks.length} {tracks.length === 1 ? 'song' : 'songs'} · {albums.length} {albums.length === 1 ? 'album' : 'albums'} · {artists.length}{' '}
-            {artists.length === 1 ? 'artist' : 'artists'} · {formatDurationLong(totalDuration)} of music on this device
+            {artists.length === 1 ? 'artist' : 'artists'} · {formatDurationLong(totalDuration)} of music in your library
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

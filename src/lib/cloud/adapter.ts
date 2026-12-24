@@ -1,4 +1,5 @@
 import type { Track } from '../../types';
+import { cloudUuidOf, toCloudTrackRef } from '../trackRef';
 import type { CloudTrackRow, PublicCloudTrackRow } from './types';
 
 /**
@@ -6,16 +7,19 @@ import type { CloudTrackRow, PublicCloudTrackRow } from './types';
  * V1 `Track` shape, with a `cloud:` id prefix so they can never collide
  * with local IndexedDB ids. The player resolves the source by prefix:
  * local ids -> IndexedDB blobs, cloud ids -> signed URLs.
+ *
+ * The canonical ref helpers live in lib/trackRef.ts (Phase 4); they are
+ * re-exported here under their historical names for existing callers.
  */
 
 export const CLOUD_ID_PREFIX = 'cloud:';
 
 export function toCloudTrackId(trackId: string): string {
-  return trackId.startsWith(CLOUD_ID_PREFIX) ? trackId : `${CLOUD_ID_PREFIX}${trackId}`;
+  return toCloudTrackRef(trackId);
 }
 
 export function fromCloudTrackId(id: string): string | null {
-  return id.startsWith(CLOUD_ID_PREFIX) ? id.slice(CLOUD_ID_PREFIX.length) : null;
+  return cloudUuidOf(id);
 }
 
 export function isCloudTrackId(id: string): boolean {
@@ -73,6 +77,7 @@ export function publicCloudRowToTrack(row: PublicCloudTrackRow): Track {
     updatedAt: addedAt,
     favorite: false,
     playCount: 0,
+    source: 'cloud',
   };
 }
 
@@ -101,5 +106,6 @@ export function cloudRowToTrack(
     playCount: options.playCount ?? 0,
     addedAt,
     updatedAt: addedAt,
+    source: 'cloud',
   };
 }

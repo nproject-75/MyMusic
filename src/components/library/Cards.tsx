@@ -3,12 +3,20 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { cn, formatDurationLong } from '../../lib/utils';
 import { artistPath } from '../../lib/routes';
+import { hasCloudCopy, sourceOf } from '../../lib/trackRef';
+import { SourceBadge } from './SourceBadge';
 import { usePlayer } from '../../state/PlayerProvider';
 import type { AlbumGroup, ArtistGroup, Playlist, Track } from '../../types';
 import { Artwork } from '../ui/Artwork';
 
 export function AlbumCard({ album, className }: { album: AlbumGroup; className?: string }) {
   const player = usePlayer();
+  // Provenance badge: prefer a deduped (offline-available) track, then any
+  // cloud track, else the album is device-only.
+  const badgeTrack =
+    album.tracks.find((track) => track.availableOffline) ??
+    album.tracks.find((track) => hasCloudCopy(track) || sourceOf(track) === 'cloud') ??
+    album.tracks[0];
   return (
     <div className={cn('group relative', className)}>
       <div className="relative overflow-hidden rounded-xl">
@@ -21,6 +29,11 @@ export function AlbumCard({ album, className }: { album: AlbumGroup; className?:
             rounded="rounded-xl"
           />
         </Link>
+        {badgeTrack && (
+          <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-black/45 px-1.5 py-0.5 backdrop-blur-sm">
+            <SourceBadge track={badgeTrack} />
+          </span>
+        )}
         <button
           type="button"
           onClick={() => {

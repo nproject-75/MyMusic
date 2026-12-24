@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { AppSettings, AudioFileRow, PlayRecord, Playlist, Track } from '../types';
+import { normalizeTrackRef } from './trackRef';
 
 export const DB_NAME = 'mymusic';
 
@@ -10,12 +11,20 @@ export const DB_NAME = 'mymusic';
  * `files` holds the actual audio blobs, isolated so the library UI
  * never has to load megabytes of audio into memory.
  */
+/** A liked cloud track ref (`cloud:<uuid>`), kept device-locally. */
+export interface FavoriteRefRow {
+  ref: string;
+}
+
 export class MyMusicDB extends Dexie {
   tracks!: Table<Track, string>;
   files!: Table<AudioFileRow, string>;
   playlists!: Table<Playlist, string>;
   plays!: Table<PlayRecord, number>;
   settings!: Table<{ key: string; value: unknown }, string>;
+  /** Likes for cloud tracks, which have no local track row to flag. Local
+   *  likes stay on the track row's `favorite` flag (migrated with its id). */
+  favorites!: Table<FavoriteRefRow, string>;
 
   constructor(name = DB_NAME) {
     super(name);
@@ -26,6 +35,49 @@ export class MyMusicDB extends Dexie {
       plays: '++id, trackId, playedAt',
       settings: 'key',
     });
+    // Phase 4 (unified library): every stored track id becomes a TrackRef.
+    // Local ids gain the `local:` prefix in tracks/files (primary keys),
+    // playlists and play history; `cloud:` refs pass through untouched.
+    // Likes ride along on their track rows; the new `favorites` table
+    // holds likes for cloud tracks that have no local row.
+    this.version(2)
+      .stores({
+        tracks: 'id, fingerprint, album, artist, albumArtist, addedAt, lastPlayedAt, playCount, title',
+        files: 'id',
+        playlists: 'id, name, createdAt, updatedAt',
+        plays: '++id, trackId, playedAt',
+        settings: 'key',
+        favorites: 'ref',
+      })
+      .upgrade(async (tx) => {
+        const tracks = (await tx.table('tracks').toArray()) as Track[];
+        const renames = new Map<string, string>();
+        for (const track of tracks) {
+          const next = normalizeTrackRef(track.id);
+          if (next !== track.id) renames.set(track.id, next);
+        }
+        if (renames.size > 0) {
+          await tx.table('tracks').bulkDelete([...renames.keys()]);
+          await tx
+            .table('tracks')
+            .bulkPut(tracks.map((track) => (renames.has(track.id) ? { ...track, id: renames.get(track.id) as string } : track)));
+          const files = (await tx.table('files').toArray()) as AudioFileRow[];
+          await tx.table('files').bulkDelete(files.filter((file) => renames.has(file.id)).map((file) => file.id));
+          await tx
+            .table('files')
+            .bulkPut(files.map((file) => (renames.has(file.id) ? { id: renames.get(file.id) as string, blob: file.blob } : file)));
+        }
+        const playlists = (await tx.table('playlists').toArray()) as Playlist[];
+        if (playlists.length > 0) {
+          await tx
+            .table('playlists')
+            .bulkPut(playlists.map((playlist) => ({ ...playlist, trackIds: playlist.trackIds.map(normalizeTrackRef) })));
+        }
+        const plays = (await tx.table('plays').toArray()) as PlayRecord[];
+        if (plays.length > 0) {
+          await tx.table('plays').bulkPut(plays.map((play) => ({ ...play, trackId: normalizeTrackRef(play.trackId) })));
+        }
+      });
   }
 }
 

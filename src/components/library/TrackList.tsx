@@ -8,6 +8,7 @@ import { usePlayer } from '../../state/PlayerProvider';
 import type { QueueOrigin, Track } from '../../types';
 import { EqualizerBars } from '../player/Visualizer';
 import { Artwork } from '../ui/Artwork';
+import { SourceBadge } from './SourceBadge';
 import { TrackMenu } from './TrackMenu';
 
 interface TrackListProps {
@@ -19,6 +20,8 @@ interface TrackListProps {
   onRemoveTrack?: (track: Track) => void;
   removeLabel?: string;
   onReorder?: (from: number, to: number) => void;
+  /** Extra per-row actions (e.g. owner-only cloud delete) shown before the track menu. */
+  renderActions?: (track: Track) => ReactNode;
   emptyState?: ReactNode;
   className?: string;
 }
@@ -32,6 +35,7 @@ export function TrackList({
   onRemoveTrack,
   removeLabel,
   onReorder,
+  renderActions,
   emptyState,
   className,
 }: TrackListProps) {
@@ -170,6 +174,7 @@ export function TrackList({
                     >
                       {track.artist}
                     </Link>
+                    <SourceBadge track={track} />
                   </div>
                 </div>
               </div>
@@ -188,6 +193,7 @@ export function TrackList({
               <span className="text-right text-[11px] tabular-nums text-faint sm:text-[11.5px]">{formatTime(track.duration)}</span>
 
               <div className="flex items-center justify-end">
+                {renderActions?.(track)}
                 <TrackMenu
                   track={track}
                   onRemoveFromPlaylist={onRemoveTrack ? () => onRemoveTrack(track) : undefined}

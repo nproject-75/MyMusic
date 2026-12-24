@@ -14,7 +14,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { albumPath, artistPath } from '../../lib/routes';
+import { isCloudTrackRef } from '../../lib/trackRef';
 import { cn } from '../../lib/utils';
+import { useCloudOptional } from '../../state/CloudProvider';
 import { useLibrary } from '../../state/LibraryProvider';
 import { usePlayer } from '../../state/PlayerProvider';
 import { useUI } from '../../state/UIProvider';
@@ -32,9 +34,14 @@ export function TrackMenu({ track, onRemoveFromPlaylist, removeLabel = 'Remove f
   const menuRef = useRef<HTMLDivElement | null>(null);
   const player = usePlayer();
   const library = useLibrary();
+  const cloud = useCloudOptional();
   const ui = useUI();
   const navigate = useNavigate();
   const liked = library.isFavorite(track.id);
+  // Cloud-only songs have no local row to edit or delete from this device;
+  // only the owner ever sees a delete action for them.
+  const isCloudOnly = isCloudTrackRef(track.id);
+  const canDeleteCloud = isCloudOnly && Boolean(cloud?.isOwner);
   const isCurrent = player.currentTrackId === track.id;
 
   const close = () => setCoords(null);
@@ -126,9 +133,11 @@ export function TrackMenu({ track, onRemoveFromPlaylist, removeLabel = 'Remove f
             <MenuItem icon={<ListPlus size={14} />} onSelect={run(() => ui.openAddToPlaylist([track.id]))}>
               Add to playlist…
             </MenuItem>
-            <MenuItem icon={<Pencil size={14} />} onSelect={run(() => ui.openTrackEditor(track.id))}>
-              Edit details{track.lyrics ? ' & lyrics' : ''}
-            </MenuItem>
+            {!isCloudOnly && (
+              <MenuItem icon={<Pencil size={14} />} onSelect={run(() => ui.openTrackEditor(track.id))}>
+                Edit details{track.lyrics ? ' & lyrics' : ''}
+              </MenuItem>
+            )}
             <Divider />
             <MenuItem icon={<Disc3 size={14} />} onSelect={run(() => navigate(albumPath(track)))}>
               Go to album
@@ -144,10 +153,14 @@ export function TrackMenu({ track, onRemoveFromPlaylist, removeLabel = 'Remove f
                 </MenuItem>
               </>
             )}
-            <Divider />
-            <MenuItem icon={<Trash2 size={14} />} tone="danger" onSelect={run(() => void library.requestDeleteTrack(track.id))}>
-              Delete song
-            </MenuItem>
+            {(!isCloudOnly || canDeleteCloud) && (
+              <>
+                <Divider />
+                <MenuItem icon={<Trash2 size={14} />} tone="danger" onSelect={run(() => void library.requestDeleteTrack(track.id))}>
+                  {isCloudOnly ? 'Delete from cloud' : 'Delete song'}
+                </MenuItem>
+              </>
+            )}
           </div>,
           document.body,
         )}

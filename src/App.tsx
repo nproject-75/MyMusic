@@ -13,16 +13,16 @@ export default function App() {
     <ErrorBoundary>
       <SettingsProvider>
         <UIProvider>
-          <LibraryProvider>
-            <AuthProvider>
-              <CloudProvider>
-            <PlayerProvider>
-              <Shell />
-              <GlobalOverlays />
-            </PlayerProvider>
-              </CloudProvider>
-            </AuthProvider>
-          </LibraryProvider>
+          <AuthProvider>
+            <CloudProvider>
+              <LibraryProvider>
+                <PlayerProvider>
+                  <Shell />
+                  <GlobalOverlays />
+                </PlayerProvider>
+              </LibraryProvider>
+            </CloudProvider>
+          </AuthProvider>
         </UIProvider>
       </SettingsProvider>
     </ErrorBoundary>

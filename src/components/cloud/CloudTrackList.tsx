@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { formatBytes, formatTime } from '../../lib/utils';
 import { usePlayer } from '../../state/PlayerProvider';
 import type { Track } from '../../types';
+import { SourceBadge } from '../library/SourceBadge';
 import { Artwork } from '../ui/Artwork';
 
 export interface CloudTrackListItem {
@@ -69,8 +70,9 @@ export function CloudTrackList({
                 <Artwork blob={track.artwork ?? null} seed={track.id} alt={track.title} className="h-10 w-10" rounded="rounded-lg" sizeHint="small" />
                 <div className="min-w-0">
                   <p className={`truncate text-sm font-medium ${isCurrent ? 'text-accent' : 'text-ink'}`}>{track.title}</p>
-                  <p className="truncate text-xs text-dim">
-                    {item.subtitle ?? `${track.artist} · ${track.album}`}
+                  <p className="flex items-center gap-1.5 truncate text-xs text-dim">
+                    <span className="min-w-0 truncate">{item.subtitle ?? `${track.artist} · ${track.album}`}</span>
+                    <SourceBadge track={track} />
                   </p>
                 </div>
               </div>

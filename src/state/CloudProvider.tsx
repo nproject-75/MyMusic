@@ -25,6 +25,9 @@ import type { CloudClient, CloudTrackRow, PublicCloudTrackRow, SharedTrackRow } 
 import type { Track } from '../types';
 import { useAuthOptional, type AuthSession } from './AuthProvider';
 
+/** Fetch state of the owner-public catalogue (drives skeletons + offline banner). */
+export type PublicCloudStatus = 'idle' | 'loading' | 'ready' | 'error';
+
 export interface CloudContextValue {
   /** True once a session lookup has settled (signed-out counts as ready). */
   ready: boolean;
@@ -42,6 +45,12 @@ export interface CloudContextValue {
   client: CloudClient | null;
   /** Owner-public catalogue rows; loaded read-only for visitors too. */
   publicRows: PublicCloudTrackRow[];
+  /**
+   * 'idle' when cloud is not configured, 'loading' during the first fetch,
+   * 'ready' after a successful fetch, 'error' when the catalogue could not
+   * be reached (the local library keeps working; UI shows a banner).
+   */
+  publicStatus: PublicCloudStatus;
   ownRows: CloudTrackRow[];
   sharedRows: SharedTrackRow[];
   /** Adapted V1 tracks (local + cloud merged by the player). */
@@ -92,6 +101,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     Boolean(sessionUserId && configuredOwnerUserId && sessionUserId === configuredOwnerUserId);
 
   const [publicRows, setPublicRows] = useState<PublicCloudTrackRow[]>([]);
+  const [publicStatus, setPublicStatus] = useState<PublicCloudStatus>('idle');
   const [ownRows, setOwnRows] = useState<CloudTrackRow[]>([]);
   const [sharedRows, setSharedRows] = useState<SharedTrackRow[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
@@ -102,6 +112,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     if (!client) {
+      setPublicStatus('idle');
       setPublicRows([]);
       setOwnRows([]);
       setSharedRows([]);
@@ -115,14 +126,25 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     // so it loads whether or not anyone is signed in. A missing table on
     // older projects must never break the signed-in lists below, and a
     // blackholed network must not leave `ready` pending forever.
+    setPublicStatus('loading');
     let publicTimer: ReturnType<typeof setTimeout> | undefined;
+    let publicOk = false;
     const publicWithTimeout = await Promise.race([
-      listPublicCloudTracks(client).catch(() => [] as PublicCloudTrackRow[]),
+      listPublicCloudTracks(client)
+        .then((rows) => {
+          publicOk = true;
+          return rows;
+        })
+        .catch(() => [] as PublicCloudTrackRow[]),
       new Promise<PublicCloudTrackRow[]>((resolve) => {
         publicTimer = setTimeout(() => resolve([]), 3000);
       }),
     ]);
     if (publicTimer) clearTimeout(publicTimer);
+    // A failed/timed-out fetch empties the catalogue but must surface as
+    // 'error' so the UI can show its offline banner instead of a silently
+    // empty cloud library. The local library is unaffected either way.
+    setPublicStatus(publicOk ? 'ready' : 'error');
     setPublicRows(publicWithTimeout);
     publicRowsByUuidRef.current = new Map(publicWithTimeout.map((row) => [row.id, row]));
     if (!userId) {
@@ -263,6 +285,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       isOwner,
       client,
       publicRows,
+      publicStatus,
       ownRows,
       sharedRows,
       tracksById,
@@ -274,7 +297,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       toggleFavorite,
       deletePublicTrack,
     }),
-    [ready, isCloudEnabled, session, isOwner, client, publicRows, ownRows, sharedRows, tracksById, favoriteIds, refresh, resolvePlaybackUrl, invalidatePlayback, logCloudPlay, toggleFavorite, deletePublicTrack],
+    [ready, isCloudEnabled, session, isOwner, client, publicRows, publicStatus, ownRows, sharedRows, tracksById, favoriteIds, refresh, resolvePlaybackUrl, invalidatePlayback, logCloudPlay, toggleFavorite, deletePublicTrack],
   );
 
   return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>;

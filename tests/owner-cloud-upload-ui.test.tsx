@@ -2,6 +2,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { UploadDialog } from '../src/components/library/UploadDialog';
 import { resetDatabase } from '../src/lib/db';
 import type { CloudClient, PublicCloudTrackRow } from '../src/lib/cloud/types';
@@ -134,6 +135,7 @@ function fakeCloudValue(overrides: Partial<CloudContextValue> = {}): CloudContex
     isOwner: false,
     client: null,
     publicRows: [],
+    publicStatus: 'ready',
     ownRows: [],
     sharedRows: [],
     tracksById: new Map(),
@@ -217,16 +219,20 @@ describe('UploadDialog cloud destination (Phase 3)', () => {
 });
 
 function renderSongsPage(cloudValue: CloudContextValue) {
+  // Phase 4: LibraryProvider sits inside the cloud context so it can merge
+  // the public catalogue into the unified library.
   return render(
     <UIProvider>
       <SettingsProvider>
-        <LibraryProvider>
-          <PlayerProvider>
-            <CloudContext.Provider value={cloudValue}>
-              <SongsPage />
-            </CloudContext.Provider>
-          </PlayerProvider>
-        </LibraryProvider>
+        <CloudContext.Provider value={cloudValue}>
+          <LibraryProvider>
+            <PlayerProvider>
+              <MemoryRouter>
+                <SongsPage />
+              </MemoryRouter>
+            </PlayerProvider>
+          </LibraryProvider>
+        </CloudContext.Provider>
       </SettingsProvider>
     </UIProvider>,
   );
@@ -239,9 +245,11 @@ describe('SongsPage cloud delete (Phase 3)', () => {
       removedPaths: [publicRow.storage_path, publicRow.artwork_path as string],
       failedPaths: [] as string[],
     }));
-    renderSongsPage(fakeCloudValue({ isOwner: true, publicRows: [publicRow], deletePublicTrack }));
+    renderSongsPage(fakeCloudValue({ isOwner: true, client: makeFakeClient().client, publicRows: [publicRow], deletePublicTrack }));
 
-    expect(await screen.findByText('Cloud library')).toBeTruthy();
+    // Unified library: the cloud song appears in the one song list with a Cloud source chip available.
+    expect(await screen.findByText('Aurora')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^cloud$/i })).toBeTruthy();
     const deleteButton = await screen.findByRole('button', { name: /delete cloud song aurora/i });
     await user.click(deleteButton);
 
@@ -267,8 +275,8 @@ describe('SongsPage cloud delete (Phase 3)', () => {
   it('never shows cloud delete to visitors', async () => {
     renderSongsPage(fakeCloudValue({ isOwner: false, publicRows: [publicRow] }));
 
-    expect(await screen.findByText('Cloud library')).toBeTruthy();
     expect(await screen.findByText('Aurora')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^cloud$/i })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /delete cloud song/i })).toBeNull();
   });
 });

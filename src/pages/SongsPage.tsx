@@ -1,19 +1,15 @@
-import { ArrowDownAZ, ArrowUpDown, Heart, Music4, Play, Search, Shuffle, Trash2, UploadCloud, X } from 'lucide-react';
+import { ArrowDownAZ, ArrowUpDown, Cloud, Heart, MonitorSmartphone, Music4, Play, RotateCw, Search, Shuffle, Trash2, UploadCloud, WifiOff, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { TrackList } from '../components/library/TrackList';
-import { CloudTrackList } from '../components/cloud/CloudTrackList';
 import { PageHeader } from '../components/layout/PageHeader';
-import { fromCloudTrackId, publicCloudRowToTrack } from '../lib/cloud/adapter';
-import type { PublicCloudTrackRow } from '../lib/cloud/types';
 import { useCloudOptional } from '../state/CloudProvider';
 import { EmptyState } from '../components/ui/EmptyState';
-import { searchTracks, sortTracks, type SortDirection, type SortKey } from '../lib/library';
+import { matchesSourceFilter, searchTracks, sortTracks, type SourceFilter, type SortDirection, type SortKey } from '../lib/library';
+import { hasCloudCopy } from '../lib/trackRef';
 import { cn, formatDurationLong, pluralize } from '../lib/utils';
 import { useLibrary } from '../state/LibraryProvider';
 import { usePlayer } from '../state/PlayerProvider';
 import { useUI } from '../state/UIProvider';
-
-const EMPTY_PUBLIC_ROWS: PublicCloudTrackRow[] = [];
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'addedAt', label: 'Date added' },
@@ -24,17 +20,24 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'playCount', label: 'Play count' },
 ];
 
+const SOURCE_FILTERS: { value: SourceFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'cloud', label: 'Cloud' },
+  { value: 'device', label: 'On this device' },
+];
+
 export default function SongsPage() {
-  const { tracks } = useLibrary();
+  // Unified library (Phase 4): local + cloud tracks merged by
+  // LibraryProvider, deduped by fingerprint with the local blob preferred.
+  const { tracks, loading, totalDuration, requestDeleteTrack } = useLibrary();
   const cloud = useCloudOptional();
-  const publicRows = cloud?.publicRows ?? EMPTY_PUBLIC_ROWS;
-  const cloudTracks = useMemo(() => publicRows.map(publicCloudRowToTrack), [publicRows]);
   const player = usePlayer();
   const ui = useUI();
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('addedAt');
   const [direction, setDirection] = useState<SortDirection>('desc');
   const [likedOnly, setLikedOnly] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [artistFilter, setArtistFilter] = useState('all');
   const [albumFilter, setAlbumFilter] = useState('all');
 
@@ -46,53 +49,34 @@ export default function SongsPage() {
 
   const filtered = useMemo(() => {
     let result = searchTracks(tracks, query);
+    if (sourceFilter !== 'all') result = result.filter((track) => matchesSourceFilter(track, sourceFilter));
     if (likedOnly) result = result.filter((track) => track.favorite);
     if (artistFilter !== 'all') result = result.filter((track) => (track.albumArtist || track.artist) === artistFilter);
     if (albumFilter !== 'all') result = result.filter((track) => track.album === albumFilter);
     return sortTracks(result, sort, direction);
-  }, [tracks, query, likedOnly, artistFilter, albumFilter, sort, direction]);
+  }, [tracks, query, sourceFilter, likedOnly, artistFilter, albumFilter, sort, direction]);
 
-  const hasFilters = query.trim() !== '' || likedOnly || artistFilter !== 'all' || albumFilter !== 'all';
+  const hasFilters = query.trim() !== '' || likedOnly || sourceFilter !== 'all' || artistFilter !== 'all' || albumFilter !== 'all';
   const clearFilters = () => {
     setQuery('');
     setLikedOnly(false);
+    setSourceFilter('all');
     setArtistFilter('all');
     setAlbumFilter('all');
   };
 
-  const deleteCloudTrack = async (row: PublicCloudTrackRow) => {
-    if (!cloud?.isOwner) return;
-    const confirmed = await ui.confirm({
-      title: 'Delete cloud song?',
-      description: `“${row.title}” will be removed from the cloud library for everyone, including its audio file. This cannot be undone.`,
-      confirmLabel: 'Delete from cloud',
-      tone: 'danger',
-    });
-    if (!confirmed) return;
-    try {
-      const result = await cloud.deletePublicTrack(row);
-      ui.toast(
-        result.failedPaths.length > 0
-          ? {
-              variant: 'error',
-              title: 'Song removed, files left behind',
-              description: 'The catalogue entry is gone, but some storage files could not be removed. You can retry deleting the song entry to clean up.',
-            }
-          : { variant: 'success', title: 'Cloud song deleted', description: `“${row.title}” was removed from the cloud library.` },
-      );
-    } catch (error) {
-      ui.toast({
-        variant: 'error',
-        title: 'Cloud song could not be deleted',
-        description: error instanceof Error ? error.message : 'Please try again.',
-      });
-    }
-  };
+  const cloudConfigured = Boolean(cloud?.client);
+  const cloudLoading = cloud?.publicStatus === 'loading';
+  const showSkeletons = (loading || cloudLoading) && tracks.length === 0;
+  const showCloudBanner = cloudConfigured && cloud?.publicStatus === 'error';
 
-  if (tracks.length === 0 && cloudTracks.length === 0) {
+  if (!showSkeletons && tracks.length === 0) {
     return (
       <div>
         <PageHeader eyebrow="Library" title="All Songs" />
+        {showCloudBanner && (
+          <CloudOfflineBanner onRetry={() => void cloud?.refresh()} className="mt-5" />
+        )}
         <EmptyState
           className="mt-6"
           icon={<Music4 size={26} />}
@@ -115,7 +99,7 @@ export default function SongsPage() {
         title="All Songs"
         subtitle={
           <>
-            {tracks.length + cloudTracks.length} {pluralize(tracks.length + cloudTracks.length, 'song')} · {formatDurationLong(tracks.reduce((sum, track) => sum + track.duration, 0) + cloudTracks.reduce((sum, track) => sum + track.duration, 0))}
+            {tracks.length} {pluralize(tracks.length, 'song')} · {formatDurationLong(totalDuration)}
             {hasFilters && ` · showing ${filtered.length}`}
           </>
         }
@@ -143,6 +127,8 @@ export default function SongsPage() {
           </>
         }
       />
+
+      {showCloudBanner && <CloudOfflineBanner onRetry={() => void cloud?.refresh()} className="mt-4" />}
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <div className="relative min-w-[200px] flex-1 sm:max-w-sm">
@@ -233,9 +219,55 @@ export default function SongsPage() {
         </div>
       </div>
 
+      <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by source">
+        {SOURCE_FILTERS.map((option) => {
+          const active = sourceFilter === option.value;
+          const Icon = option.value === 'cloud' ? Cloud : option.value === 'device' ? MonitorSmartphone : null;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              className="chip h-9"
+              data-active={active}
+              aria-pressed={active}
+              aria-label={option.label}
+              onClick={() => setSourceFilter(option.value)}
+            >
+              {Icon && <Icon size={13} aria-hidden="true" />}
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+
       <div className="mt-4">
-        {filtered.length > 0 ? (
-          <TrackList tracks={filtered} origin={{ label: 'All songs', href: '/songs' }} />
+        {showSkeletons ? (
+          <div aria-busy="true">
+            <span className="sr-only">Loading your library…</span>
+            <div className="space-y-0.5" aria-hidden="true">
+              {[0, 1, 2, 3, 4, 5].map((index) => (
+                <div key={index} className="skeleton h-[52px] rounded-xl" />
+              ))}
+            </div>
+          </div>
+        ) : filtered.length > 0 ? (
+          <TrackList
+            tracks={filtered}
+            origin={{ label: 'All songs', href: '/songs' }}
+            renderActions={(track) =>
+              cloud?.isOwner && hasCloudCopy(track) ? (
+                <button
+                  type="button"
+                  className="icon-btn text-dim hover:text-red-300"
+                  aria-label={`Delete cloud song ${track.title}`}
+                  title="Delete from cloud"
+                  onClick={() => void requestDeleteTrack(track.cloudRef ?? track.id)}
+                >
+                  <Trash2 size={15} />
+                </button>
+              ) : null
+            }
+          />
         ) : tracks.length > 0 ? (
           <EmptyState
             icon={<Search size={24} />}
@@ -249,40 +281,30 @@ export default function SongsPage() {
           />
         ) : null}
       </div>
+    </div>
+  );
+}
 
-      {cloudTracks.length > 0 && (
-        <section className="mt-8" aria-label="Cloud library">
-          <h2 className="text-sm font-semibold">Cloud library</h2>
-          <p className="mt-1 text-xs leading-relaxed text-dim">
-            Songs shared by the library owner. Read-only for visitors — songs you import yourself stay on this device.
-          </p>
-          <div className="mt-3">
-            <CloudTrackList
-              items={cloudTracks.map((track) => ({ track }))}
-              queueLabel="Cloud library"
-              renderActions={
-                cloud?.isOwner
-                  ? (track) => {
-                      const row = publicRows.find((entry) => entry.id === fromCloudTrackId(track.id));
-                      if (!row) return null;
-                      return (
-                        <button
-                          type="button"
-                          className="icon-btn text-dim hover:text-red-300"
-                          aria-label={`Delete cloud song ${row.title}`}
-                          title="Delete from cloud"
-                          onClick={() => void deleteCloudTrack(row)}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      );
-                    }
-                  : undefined
-              }
-            />
-          </div>
-        </section>
+/**
+ * Shown when the cloud catalogue cannot be reached. The local library
+ * stays fully usable — this only explains why cloud songs are missing.
+ */
+function CloudOfflineBanner({ onRetry, className }: { onRetry: () => void; className?: string }) {
+  return (
+    <div
+      role="status"
+      className={cn(
+        'flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3.5 py-2.5 text-[12.5px] text-amber-200',
+        className,
       )}
+    >
+      <WifiOff size={16} className="shrink-0" aria-hidden="true" />
+      <p className="min-w-0 flex-1 leading-relaxed">
+        Cloud library couldn’t be loaded — you may be offline. Songs on this device are still available.
+      </p>
+      <button type="button" className="btn btn-ghost h-8 px-3 text-xs" onClick={onRetry}>
+        <RotateCw size={13} aria-hidden="true" /> Retry
+      </button>
     </div>
   );
 }
