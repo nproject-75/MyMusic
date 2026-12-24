@@ -1,9 +1,9 @@
-import { ArrowDownAZ, ArrowUpDown, Heart, Music4, Play, Search, Shuffle, UploadCloud, X } from 'lucide-react';
+import { ArrowDownAZ, ArrowUpDown, Heart, Music4, Play, Search, Shuffle, Trash2, UploadCloud, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { TrackList } from '../components/library/TrackList';
 import { CloudTrackList } from '../components/cloud/CloudTrackList';
 import { PageHeader } from '../components/layout/PageHeader';
-import { publicCloudRowToTrack } from '../lib/cloud/adapter';
+import { fromCloudTrackId, publicCloudRowToTrack } from '../lib/cloud/adapter';
 import type { PublicCloudTrackRow } from '../lib/cloud/types';
 import { useCloudOptional } from '../state/CloudProvider';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -58,6 +58,35 @@ export default function SongsPage() {
     setLikedOnly(false);
     setArtistFilter('all');
     setAlbumFilter('all');
+  };
+
+  const deleteCloudTrack = async (row: PublicCloudTrackRow) => {
+    if (!cloud?.isOwner) return;
+    const confirmed = await ui.confirm({
+      title: 'Delete cloud song?',
+      description: `“${row.title}” will be removed from the cloud library for everyone, including its audio file. This cannot be undone.`,
+      confirmLabel: 'Delete from cloud',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    try {
+      const result = await cloud.deletePublicTrack(row);
+      ui.toast(
+        result.failedPaths.length > 0
+          ? {
+              variant: 'error',
+              title: 'Song removed, files left behind',
+              description: 'The catalogue entry is gone, but some storage files could not be removed. You can retry deleting the song entry to clean up.',
+            }
+          : { variant: 'success', title: 'Cloud song deleted', description: `“${row.title}” was removed from the cloud library.` },
+      );
+    } catch (error) {
+      ui.toast({
+        variant: 'error',
+        title: 'Cloud song could not be deleted',
+        description: error instanceof Error ? error.message : 'Please try again.',
+      });
+    }
   };
 
   if (tracks.length === 0 && cloudTracks.length === 0) {
@@ -228,7 +257,29 @@ export default function SongsPage() {
             Songs shared by the library owner. Read-only for visitors — songs you import yourself stay on this device.
           </p>
           <div className="mt-3">
-            <CloudTrackList items={cloudTracks.map((track) => ({ track }))} queueLabel="Cloud library" />
+            <CloudTrackList
+              items={cloudTracks.map((track) => ({ track }))}
+              queueLabel="Cloud library"
+              renderActions={
+                cloud?.isOwner
+                  ? (track) => {
+                      const row = publicRows.find((entry) => entry.id === fromCloudTrackId(track.id));
+                      if (!row) return null;
+                      return (
+                        <button
+                          type="button"
+                          className="icon-btn text-dim hover:text-red-300"
+                          aria-label={`Delete cloud song ${row.title}`}
+                          title="Delete from cloud"
+                          onClick={() => void deleteCloudTrack(row)}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      );
+                    }
+                  : undefined
+              }
+            />
           </div>
         </section>
       )}

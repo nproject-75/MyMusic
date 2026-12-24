@@ -12,6 +12,7 @@ import { getCloudClient } from '../lib/cloud/client';
 import { cloudRowToTrack, fromCloudTrackId, publicCloudRowToTrack, publicStorageUrl, toCloudTrackId } from '../lib/cloud/adapter';
 import { SignedUrlCache } from '../lib/cloud/signedUrlCache';
 import { getPlaybackUrl } from '../lib/cloud/streamingService';
+import { deletePublicCloudTrack } from '../lib/cloud/publicUploadService';
 import {
   listMyFavoriteTrackIds,
   listMyTracks,
@@ -24,7 +25,7 @@ import type { CloudClient, CloudTrackRow, PublicCloudTrackRow, SharedTrackRow } 
 import type { Track } from '../types';
 import { useAuthOptional, type AuthSession } from './AuthProvider';
 
-interface CloudContextValue {
+export interface CloudContextValue {
   /** True once a session lookup has settled (signed-out counts as ready). */
   ready: boolean;
   /** True when a complete Supabase URL + anon-key config resolved to a client. */
@@ -51,9 +52,11 @@ interface CloudContextValue {
   invalidatePlayback: (cloudTrackUuid: string) => void;
   logCloudPlay: (cloudTrackUuid: string, seconds: number) => void;
   toggleFavorite: (cloudUuid: string) => Promise<void>;
+  /** Owner-only: delete a public catalogue row + its storage objects. */
+  deletePublicTrack: (row: PublicCloudTrackRow) => Promise<{ removedPaths: string[]; failedPaths: string[] }>;
 }
 
-const CloudContext = createContext<CloudContextValue | null>(null);
+export const CloudContext = createContext<CloudContextValue | null>(null);
 
 export function useCloudOptional(): CloudContextValue | null {
   return useContext(CloudContext);
@@ -206,6 +209,18 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     urlCacheRef.current.invalidate(cloudTrackUuid);
   }, []);
 
+  const deletePublicTrack = useCallback(
+    async (row: PublicCloudTrackRow) => {
+      if (!client) throw new Error('Cloud features are not configured.');
+      if (!isOwner) throw new Error('Only the owner can delete cloud songs.');
+      const result = await deletePublicCloudTrack(client, row);
+      invalidatePlayback(row.id);
+      await refresh();
+      return result;
+    },
+    [client, isOwner, invalidatePlayback, refresh],
+  );
+
   const logCloudPlay = useCallback(
     (cloudTrackUuid: string, seconds: number) => {
       if (!client) return;
@@ -257,8 +272,9 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       invalidatePlayback,
       logCloudPlay,
       toggleFavorite,
+      deletePublicTrack,
     }),
-    [ready, isCloudEnabled, session, isOwner, client, publicRows, ownRows, sharedRows, tracksById, favoriteIds, refresh, resolvePlaybackUrl, invalidatePlayback, logCloudPlay, toggleFavorite],
+    [ready, isCloudEnabled, session, isOwner, client, publicRows, ownRows, sharedRows, tracksById, favoriteIds, refresh, resolvePlaybackUrl, invalidatePlayback, logCloudPlay, toggleFavorite, deletePublicTrack],
   );
 
   return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>;

@@ -1,14 +1,23 @@
-import { AlertCircle, Check, Copy, FileAudio, FolderOpen, Loader2, ShieldCheck, UploadCloud } from 'lucide-react';
+import { AlertCircle, Check, Copy, FileAudio, FolderOpen, Loader2, MonitorSmartphone, ShieldCheck, UploadCloud } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ACCEPT_ATTRIBUTE, SUPPORTED_EXTENSIONS } from '../../lib/metadata';
 import { importFiles } from '../../lib/import';
+import { importPublicCloudFiles } from '../../lib/cloud/publicUploadService';
 import { cn, formatBytes, uid } from '../../lib/utils';
+import { useCloudOptional } from '../../state/CloudProvider';
 import { useUI } from '../../state/UIProvider';
 import type { ImportItem, ImportSummary } from '../../types';
 import { Modal } from '../ui/Modal';
 
 export function UploadDialog() {
   const { uploadOpen, closeUpload, uploadSeedFiles, toast } = useUI();
+  const cloud = useCloudOptional();
+  const isOwner = cloud?.isOwner ?? false;
+  const cloudClient = cloud?.client ?? null;
+  const cloudRefresh = cloud?.refresh;
+  const [destination, setDestination] = useState<'local' | 'cloud'>('local');
+  // Non-owners can never select (or silently fall back into) cloud mode.
+  const effectiveDestination = isOwner ? destination : 'local';
   const [items, setItems] = useState<ImportItem[]>([]);
   const [summary, setSummary] = useState<ImportSummary | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,11 +35,23 @@ export function UploadDialog() {
     setSummary(null);
     setBusy(false);
     setOverall(0);
+    setDestination('local');
   }, []);
 
   const start = useCallback(
     async (files: File[]) => {
       if (files.length === 0 || busy) return;
+      const cloudRequested = destination === 'cloud';
+      if (cloudRequested && (!isOwner || !cloudClient)) {
+        toast({
+          variant: 'error',
+          title: 'Cloud upload unavailable',
+          description: isOwner
+            ? 'Cloud is not configured on this device yet. Add a Supabase project in Settings first.'
+            : 'Only the library owner can upload to the cloud library.',
+        });
+        return;
+      }
       const initial: ImportItem[] = files.map((file) => ({
         id: uid('imp'),
         fileName: file.name,
@@ -45,34 +66,55 @@ export function UploadDialog() {
       const controller = new AbortController();
       abortRef.current = controller;
 
-      const result = await importFiles(files, {
+      const callbacks = {
         signal: controller.signal,
-        onItemUpdate: (updated, index) => {
+        onItemUpdate: (updated: ImportItem, index: number) => {
           setItems((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...updated } : item)));
         },
-        onProgress: (done, total) => setOverall(total === 0 ? 0 : (done / total) * 100),
-      });
+        onProgress: (done: number, total: number) => setOverall(total === 0 ? 0 : (done / total) * 100),
+      };
+      const result = cloudRequested
+        ? await importPublicCloudFiles(cloudClient as NonNullable<typeof cloudClient>, files, callbacks)
+        : await importFiles(files, callbacks);
+
+      if (cloudRequested && result.imported > 0) {
+        void cloudRefresh?.();
+      }
 
       setSummary(result);
       setBusy(false);
       if (controller.signal.aborted) {
-        toast({ title: 'Import stopped', description: 'Files imported before stopping were kept.' });
+        toast({
+          title: cloudRequested ? 'Upload stopped' : 'Import stopped',
+          description: cloudRequested
+            ? 'Files uploaded before stopping were kept in the cloud library.'
+            : 'Files imported before stopping were kept.',
+        });
       } else if (result.imported > 0) {
         toast({
           variant: 'success',
-          title: `${result.imported} ${result.imported === 1 ? 'song' : 'songs'} imported`,
+          title: cloudRequested
+            ? `${result.imported} ${result.imported === 1 ? 'song' : 'songs'} uploaded to cloud`
+            : `${result.imported} ${result.imported === 1 ? 'song' : 'songs'} imported`,
           description: [
             result.duplicates ? `${result.duplicates} duplicate${result.duplicates === 1 ? '' : 's'} skipped` : null,
             result.failed ? `${result.failed} failed` : null,
           ]
             .filter(Boolean)
-            .join(' · ') || 'Available offline in your library.',
+            .join(' · ') ||
+            (cloudRequested ? 'Visitors can now stream them read-only.' : 'Available offline in your library.'),
         });
       } else if (result.failed > 0) {
-        toast({ variant: 'error', title: 'Nothing was imported', description: 'See the details in the import window.' });
+        toast({
+          variant: 'error',
+          title: cloudRequested ? 'Nothing was uploaded' : 'Nothing was imported',
+          description: cloudRequested
+            ? 'See the details in the upload window.'
+            : 'See the details in the import window.',
+        });
       }
     },
-    [busy, toast],
+    [busy, toast, destination, isOwner, cloudClient, cloudRefresh],
   );
 
   useEffect(() => {
@@ -105,13 +147,27 @@ export function UploadDialog() {
     <Modal
       open={uploadOpen}
       onClose={closeUpload}
-      title={busy ? 'Importing your music' : finished ? 'Import complete' : 'Import music'}
+      title={
+        busy
+          ? effectiveDestination === 'cloud'
+            ? 'Uploading to cloud'
+            : 'Importing your music'
+          : finished
+            ? effectiveDestination === 'cloud'
+              ? 'Upload complete'
+              : 'Import complete'
+            : 'Import music'
+      }
       description={
         busy
-          ? 'Reading tags and storing audio in this browser. Keep this window open until it finishes.'
+          ? effectiveDestination === 'cloud'
+            ? 'Reading tags and uploading audio to the cloud library. Keep this window open until it finishes.'
+            : 'Reading tags and storing audio in this browser. Keep this window open until it finishes.'
           : finished
             ? `${summary?.imported ?? 0} of ${items.length} files added to your library.`
-            : 'Add audio files from your computer. They are stored privately in this browser.'
+            : effectiveDestination === 'cloud'
+              ? 'Add audio files from your computer. They will be uploaded to the shared cloud library.'
+              : 'Add audio files from your computer. They are stored privately in this browser.'
       }
       size="lg"
       footer={
@@ -145,6 +201,44 @@ export function UploadDialog() {
         }}
       />
 
+      {isOwner && items.length === 0 && (
+        <div className="mb-4" role="group" aria-label="Upload destination">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              aria-pressed={effectiveDestination === 'local'}
+              onClick={() => setDestination('local')}
+              className={cn(
+                'flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors',
+                effectiveDestination === 'local'
+                  ? 'border-accent/60 bg-accent/10 text-ink'
+                  : 'border-line bg-surface text-dim hover:border-line-strong hover:text-ink',
+              )}
+            >
+              <MonitorSmartphone size={16} aria-hidden="true" /> This device
+            </button>
+            <button
+              type="button"
+              aria-pressed={effectiveDestination === 'cloud'}
+              onClick={() => setDestination('cloud')}
+              className={cn(
+                'flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors',
+                effectiveDestination === 'cloud'
+                  ? 'border-accent/60 bg-accent/10 text-ink'
+                  : 'border-line bg-surface text-dim hover:border-line-strong hover:text-ink',
+              )}
+            >
+              <UploadCloud size={16} aria-hidden="true" /> Cloud (shared with friends)
+            </button>
+          </div>
+          <p className="mt-2 text-[11.5px] leading-relaxed text-dim">
+            {effectiveDestination === 'cloud'
+              ? 'Uploaded to your Supabase project and streamed read-only to visitors. Files over 50 MB are rejected.'
+              : 'Stored privately in this browser’s IndexedDB — never uploaded anywhere.'}
+          </p>
+        </div>
+      )}
+
       {items.length === 0 ? (
         <div
           onDragOver={(event) => {
@@ -173,10 +267,17 @@ export function UploadDialog() {
           <p className="mt-5 text-[11px] uppercase tracking-[0.12em] text-faint">
             {SUPPORTED_EXTENSIONS.slice(0, 8).join(' · ')}
           </p>
-          <p className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-dim">
-            <ShieldCheck size={13} className="text-emerald-400" aria-hidden="true" />
-            Files never leave this device — no uploads, no servers.
-          </p>
+          {effectiveDestination === 'cloud' ? (
+            <p className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-dim">
+              <UploadCloud size={13} className="text-emerald-400" aria-hidden="true" />
+              Uploaded to the public-read music bucket — visitors can stream, only you can change it.
+            </p>
+          ) : (
+            <p className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-dim">
+              <ShieldCheck size={13} className="text-emerald-400" aria-hidden="true" />
+              Files never leave this device — no uploads, no servers.
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
@@ -194,8 +295,16 @@ export function UploadDialog() {
 
           {summary && (
             <div className="grid grid-cols-3 gap-2">
-              <SummaryStat label="Imported" value={summary.imported} tone="success" />
-              <SummaryStat label="Duplicates" value={summary.duplicates} tone="neutral" />
+              <SummaryStat
+                label={effectiveDestination === 'cloud' ? 'Added' : 'Imported'}
+                value={summary.imported}
+                tone="success"
+              />
+              <SummaryStat
+                label={effectiveDestination === 'cloud' ? 'Skipped' : 'Duplicates'}
+                value={summary.duplicates}
+                tone="neutral"
+              />
               <SummaryStat label="Failed" value={summary.failed} tone="danger" />
             </div>
           )}
@@ -216,6 +325,21 @@ export function UploadDialog() {
                       {item.message}
                     </p>
                   )}
+                  {(item.status === 'reading' || item.status === 'metadata' || item.status === 'saving') && (
+                    <div
+                      className="mt-2 h-1 overflow-hidden rounded-full bg-line-strong"
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(item.progress)}
+                      aria-label={`Progress for ${item.fileName}`}
+                    >
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-accent to-accent-2 transition-[width] duration-200"
+                        style={{ width: `${Math.min(100, Math.max(0, item.progress))}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
                 {item.status === 'imported' && (
                   <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
@@ -234,7 +358,11 @@ export function UploadDialog() {
           {finished && summary && summary.imported > 0 && (
             <div className="flex items-start gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2.5 text-[12px] text-emerald-200">
               <ShieldCheck size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
-              <p>Your songs are now available offline. Open Settings to request persistent storage so the browser will not clear them.</p>
+              {effectiveDestination === 'cloud' ? (
+                <p>Your songs are now in the cloud library — visitors can stream them read-only from All Songs.</p>
+              ) : (
+                <p>Your songs are now available offline. Open Settings to request persistent storage so the browser will not clear them.</p>
+              )}
             </div>
           )}
         </div>
