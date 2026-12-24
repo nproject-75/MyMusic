@@ -2,6 +2,7 @@ import { ArrowDownAZ, ArrowUpDown, Cloud, Heart, MonitorSmartphone, Music4, Play
 import { useMemo, useState } from 'react';
 import { TrackList } from '../components/library/TrackList';
 import { PageHeader } from '../components/layout/PageHeader';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useCloudOptional } from '../state/CloudProvider';
 import { EmptyState } from '../components/ui/EmptyState';
 import { matchesSourceFilter, searchTracks, sortTracks, type SourceFilter, type SortDirection, type SortKey } from '../lib/library';
@@ -40,6 +41,26 @@ export default function SongsPage() {
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [artistFilter, setArtistFilter] = useState('all');
   const [albumFilter, setAlbumFilter] = useState('all');
+  // Filtering runs on the debounced query so typing doesn't re-slice the
+  // whole library (local + cloud) on every keystroke.
+  const debouncedQuery = useDebouncedValue(query, 250);
+  const [refreshingCloud, setRefreshingCloud] = useState(false);
+
+  const handleRefreshCloud = async () => {
+    if (!cloud || refreshingCloud) return;
+    setRefreshingCloud(true);
+    const ok = await cloud.refresh();
+    setRefreshingCloud(false);
+    if (ok) {
+      ui.toast({ variant: 'success', title: 'Cloud library updated' });
+    } else {
+      ui.toast({
+        variant: 'error',
+        title: 'Cloud library couldn’t be refreshed',
+        description: cloud.publicError ?? 'The cloud service is unreachable right now. Songs on this device still work.',
+      });
+    }
+  };
 
   const artistOptions = useMemo(() => [...new Set(tracks.map((track) => track.albumArtist || track.artist))].sort(), [tracks]);
   const albumOptions = useMemo(
@@ -48,13 +69,13 @@ export default function SongsPage() {
   );
 
   const filtered = useMemo(() => {
-    let result = searchTracks(tracks, query);
+    let result = searchTracks(tracks, debouncedQuery);
     if (sourceFilter !== 'all') result = result.filter((track) => matchesSourceFilter(track, sourceFilter));
     if (likedOnly) result = result.filter((track) => track.favorite);
     if (artistFilter !== 'all') result = result.filter((track) => (track.albumArtist || track.artist) === artistFilter);
     if (albumFilter !== 'all') result = result.filter((track) => track.album === albumFilter);
     return sortTracks(result, sort, direction);
-  }, [tracks, query, sourceFilter, likedOnly, artistFilter, albumFilter, sort, direction]);
+  }, [tracks, debouncedQuery, sourceFilter, likedOnly, artistFilter, albumFilter, sort, direction]);
 
   const hasFilters = query.trim() !== '' || likedOnly || sourceFilter !== 'all' || artistFilter !== 'all' || albumFilter !== 'all';
   const clearFilters = () => {
@@ -75,7 +96,7 @@ export default function SongsPage() {
       <div>
         <PageHeader eyebrow="Library" title="All Songs" />
         {showCloudBanner && (
-          <CloudOfflineBanner onRetry={() => void cloud?.refresh()} className="mt-5" />
+          <CloudOfflineBanner onRetry={() => void handleRefreshCloud()} className="mt-5" />
         )}
         <EmptyState
           className="mt-6"
@@ -105,6 +126,18 @@ export default function SongsPage() {
         }
         actions={
           <>
+            {cloudConfigured && cloud?.isCloudEnabled && (
+              <button
+                type="button"
+                className="btn btn-ghost h-10 px-3 text-[13px]"
+                onClick={() => void handleRefreshCloud()}
+                disabled={refreshingCloud || cloudLoading}
+                aria-label="Refresh cloud library"
+                title="Refresh cloud library"
+              >
+                <RotateCw size={15} aria-hidden="true" className={cn(refreshingCloud && 'animate-spin')} /> Refresh
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-ghost h-10 px-4 text-[13px]"
@@ -128,7 +161,7 @@ export default function SongsPage() {
         }
       />
 
-      {showCloudBanner && <CloudOfflineBanner onRetry={() => void cloud?.refresh()} className="mt-4" />}
+      {showCloudBanner && <CloudOfflineBanner onRetry={() => void handleRefreshCloud()} className="mt-4" />}
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <div className="relative min-w-[200px] flex-1 sm:max-w-sm">
@@ -158,7 +191,7 @@ export default function SongsPage() {
               id="sort-songs"
               value={sort}
               onChange={(event) => setSort(event.target.value as SortKey)}
-              className="h-10 appearance-none rounded-xl border border-line bg-surface pl-8 pr-8 text-[12.5px] text-ink outline-none transition-colors hover:border-line-strong"
+              className="h-10 appearance-none rounded-xl border border-line bg-surface pl-8 pr-8 text-[12.5px] text-ink outline-none transition-colors hover:border-line-strong focus-visible:ring-2 focus-visible:ring-accent/60"
             >
               {SORT_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -182,7 +215,7 @@ export default function SongsPage() {
               value={artistFilter}
               onChange={(event) => setArtistFilter(event.target.value)}
               aria-label="Filter by artist"
-              className="h-10 max-w-[150px] appearance-none rounded-xl border border-line bg-surface px-3 text-[12.5px] text-ink outline-none transition-colors hover:border-line-strong"
+              className="h-10 max-w-[150px] appearance-none rounded-xl border border-line bg-surface px-3 text-[12.5px] text-ink outline-none transition-colors hover:border-line-strong focus-visible:ring-2 focus-visible:ring-accent/60"
             >
               <option value="all">All artists</option>
               {artistOptions.map((artist) => (
@@ -197,7 +230,7 @@ export default function SongsPage() {
               value={albumFilter}
               onChange={(event) => setAlbumFilter(event.target.value)}
               aria-label="Filter by album"
-              className="hidden h-10 max-w-[150px] appearance-none rounded-xl border border-line bg-surface px-3 text-[12.5px] text-ink outline-none transition-colors hover:border-line-strong sm:block"
+              className="hidden h-10 max-w-[150px] appearance-none rounded-xl border border-line bg-surface px-3 text-[12.5px] text-ink outline-none transition-colors hover:border-line-strong focus-visible:ring-2 focus-visible:ring-accent/60 sm:block"
             >
               <option value="all">All albums</option>
               {albumOptions.map((album) => (

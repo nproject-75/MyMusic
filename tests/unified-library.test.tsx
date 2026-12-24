@@ -42,6 +42,7 @@ function fakeCloudValue(overrides: Partial<CloudContextValue> = {}): CloudContex
     client: fakeClient,
     publicRows: [],
     publicStatus: 'ready',
+    publicError: null,
     ownRows: [],
     sharedRows: [],
     tracksById: new Map(),

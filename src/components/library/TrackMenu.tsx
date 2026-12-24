@@ -85,15 +85,41 @@ export function TrackMenu({ track, onRemoveFromPlaylist, removeLabel = 'Remove f
       if (menuRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
       close();
     };
+    const menuItems = () =>
+      Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? []);
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
+      if (event.key === 'Escape') {
+        close();
+        buttonRef.current?.focus();
+        return;
+      }
+      const list = menuItems();
+      if (list.length === 0) return;
+      const index = list.indexOf(document.activeElement as HTMLElement);
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        list[index === -1 ? 0 : (index + 1) % list.length]?.focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        list[index <= 0 ? list.length - 1 : index - 1]?.focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        list[0]?.focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        list[list.length - 1]?.focus();
+      }
     };
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('touchstart', onPointerDown as EventListener);
     window.addEventListener('keydown', onKey);
     window.addEventListener('scroll', close, true);
     window.addEventListener('resize', close);
+    // Keyboard users land on the first action; arrows move through the
+    // menu (window keydown handler above), Escape returns to the button.
+    const focusFrame = requestAnimationFrame(() => menuItems()[0]?.focus());
     return () => {
+      cancelAnimationFrame(focusFrame);
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('touchstart', onPointerDown as EventListener);
       window.removeEventListener('keydown', onKey);
@@ -218,8 +244,10 @@ function MenuItem({
       role="menuitem"
       onClick={onSelect}
       className={cn(
-        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors',
-        tone === 'danger' ? 'text-red-400 hover:bg-red-500/10' : 'text-dim hover:bg-surface hover:text-ink',
+        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60',
+        tone === 'danger'
+          ? 'text-red-400 hover:bg-red-500/10 focus-visible:bg-red-500/10'
+          : 'text-dim hover:bg-surface hover:text-ink focus-visible:bg-surface focus-visible:text-ink',
       )}
     >
       <span className="shrink-0 opacity-80">{icon}</span>

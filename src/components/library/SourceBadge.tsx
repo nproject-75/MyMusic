@@ -18,6 +18,7 @@ export function SourceBadge({ track, className }: { track: Track; className?: st
           className,
         )}
         title="In the cloud library and downloaded on this device"
+        aria-label="Cloud song, available offline on this device"
       >
         <Cloud size={11} aria-hidden="true" className="text-sky-400" />
         Cloud · Available offline
@@ -33,6 +34,7 @@ export function SourceBadge({ track, className }: { track: Track; className?: st
           className,
         )}
         title="Downloaded on this device — plays offline"
+        aria-label="Offline ready — downloaded on this device"
       >
         <Cloud size={11} aria-hidden="true" />
         Offline ready

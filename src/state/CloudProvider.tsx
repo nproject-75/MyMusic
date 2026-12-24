@@ -12,6 +12,7 @@ import { getCloudClient } from '../lib/cloud/client';
 import { cloudRowToTrack, fromCloudTrackId, publicCloudRowToTrack, publicStorageUrl, toCloudTrackId } from '../lib/cloud/adapter';
 import { SignedUrlCache } from '../lib/cloud/signedUrlCache';
 import { getPlaybackUrl } from '../lib/cloud/streamingService';
+import { humanizeSupabaseError } from '../lib/cloud/errors';
 import { deletePublicCloudTrack } from '../lib/cloud/publicUploadService';
 import {
   listMyFavoriteTrackIds,
@@ -51,12 +52,21 @@ export interface CloudContextValue {
    * be reached (the local library keeps working; UI shows a banner).
    */
   publicStatus: PublicCloudStatus;
+  /** Human-readable reason the last catalogue fetch failed, or null. */
+  publicError: string | null;
   ownRows: CloudTrackRow[];
   sharedRows: SharedTrackRow[];
   /** Adapted V1 tracks (local + cloud merged by the player). */
   tracksById: Map<string, Track>;
   favoriteIds: Set<string>;
-  refresh: () => Promise<void>;
+  /**
+   * Refetch the cloud lists (in-memory rows are kept until fresh data
+   * lands; concurrent calls share one in-flight request). Resolves true
+   * when the public catalogue fetch succeeded, false when cloud is
+   * unreachable — never rejects, so the local library can't be broken
+   * by a cloud outage.
+   */
+  refresh: () => Promise<boolean>;
   resolvePlaybackUrl: (cloudTrackUuid: string) => Promise<{ url: string; expiresAt: number }>;
   invalidatePlayback: (cloudTrackUuid: string) => void;
   logCloudPlay: (cloudTrackUuid: string, seconds: number) => void;
@@ -102,6 +112,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 
   const [publicRows, setPublicRows] = useState<PublicCloudTrackRow[]>([]);
   const [publicStatus, setPublicStatus] = useState<PublicCloudStatus>('idle');
+  const [publicError, setPublicError] = useState<string | null>(null);
   const [ownRows, setOwnRows] = useState<CloudTrackRow[]>([]);
   const [sharedRows, setSharedRows] = useState<SharedTrackRow[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
@@ -110,9 +121,10 @@ export function CloudProvider({ children }: { children: ReactNode }) {
   const rowsByUuidRef = useRef(new Map<string, CloudTrackRow>());
   const publicRowsByUuidRef = useRef(new Map<string, PublicCloudTrackRow>());
 
-  const refresh = useCallback(async () => {
+  const runRefresh = useCallback(async (): Promise<boolean> => {
     if (!client) {
       setPublicStatus('idle');
+      setPublicError(null);
       setPublicRows([]);
       setOwnRows([]);
       setSharedRows([]);
@@ -120,7 +132,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       rowsByUuidRef.current.clear();
       publicRowsByUuidRef.current.clear();
       setReady(true);
-      return;
+      return true;
     }
     // Owner-public catalogue: readable by anon visitors (no login prompt),
     // so it loads whether or not anyone is signed in. A missing table on
@@ -129,13 +141,17 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     setPublicStatus('loading');
     let publicTimer: ReturnType<typeof setTimeout> | undefined;
     let publicOk = false;
+    let publicFailure: unknown = null;
     const publicWithTimeout = await Promise.race([
       listPublicCloudTracks(client)
         .then((rows) => {
           publicOk = true;
           return rows;
         })
-        .catch(() => [] as PublicCloudTrackRow[]),
+        .catch((error: unknown) => {
+          publicFailure = error;
+          return [] as PublicCloudTrackRow[];
+        }),
       new Promise<PublicCloudTrackRow[]>((resolve) => {
         publicTimer = setTimeout(() => resolve([]), 3000);
       }),
@@ -145,6 +161,13 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     // 'error' so the UI can show its offline banner instead of a silently
     // empty cloud library. The local library is unaffected either way.
     setPublicStatus(publicOk ? 'ready' : 'error');
+    setPublicError(
+      publicOk
+        ? null
+        : humanizeSupabaseError(publicFailure ?? new Error('Request timed out'), {
+            fallback: 'The cloud library couldn’t be loaded. Please try again.',
+          }),
+    );
     setPublicRows(publicWithTimeout);
     publicRowsByUuidRef.current = new Map(publicWithTimeout.map((row) => [row.id, row]));
     if (!userId) {
@@ -153,7 +176,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       setFavoriteIds(new Set());
       rowsByUuidRef.current.clear();
       setReady(true);
-      return;
+      return publicOk;
     }
     try {
       const [own, shared, favorites] = await Promise.all([
@@ -175,7 +198,20 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     } finally {
       setReady(true);
     }
+    return publicOk;
   }, [client, userId]);
+
+  // Rate-limit friendly: concurrent refreshes (banner retry + manual
+  // button + post-upload) share a single in-flight request.
+  const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
+  const refresh = useCallback((): Promise<boolean> => {
+    if (refreshInFlightRef.current) return refreshInFlightRef.current;
+    const promise = runRefresh().finally(() => {
+      refreshInFlightRef.current = null;
+    });
+    refreshInFlightRef.current = promise;
+    return promise;
+  }, [runRefresh]);
 
   useEffect(() => {
     urlCacheRef.current.clear();
@@ -234,8 +270,15 @@ export function CloudProvider({ children }: { children: ReactNode }) {
   const deletePublicTrack = useCallback(
     async (row: PublicCloudTrackRow) => {
       if (!client) throw new Error('Cloud features are not configured.');
-      if (!isOwner) throw new Error('Only the owner can delete cloud songs.');
-      const result = await deletePublicCloudTrack(client, row);
+      if (!isOwner) throw new Error('Only the library owner can delete cloud songs.');
+      let result: Awaited<ReturnType<typeof deletePublicCloudTrack>>;
+      try {
+        result = await deletePublicCloudTrack(client, row);
+      } catch (error) {
+        throw new Error(
+          humanizeSupabaseError(error, { fallback: 'The cloud song could not be deleted. Please try again.' }),
+        );
+      }
       invalidatePlayback(row.id);
       await refresh();
       return result;
@@ -286,6 +329,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       client,
       publicRows,
       publicStatus,
+      publicError,
       ownRows,
       sharedRows,
       tracksById,
@@ -297,7 +341,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       toggleFavorite,
       deletePublicTrack,
     }),
-    [ready, isCloudEnabled, session, isOwner, client, publicRows, publicStatus, ownRows, sharedRows, tracksById, favoriteIds, refresh, resolvePlaybackUrl, invalidatePlayback, logCloudPlay, toggleFavorite, deletePublicTrack],
+    [ready, isCloudEnabled, session, isOwner, client, publicRows, publicStatus, publicError, ownRows, sharedRows, tracksById, favoriteIds, refresh, resolvePlaybackUrl, invalidatePlayback, logCloudPlay, toggleFavorite, deletePublicTrack],
   );
 
   return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>;

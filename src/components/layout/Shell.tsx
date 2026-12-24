@@ -2,6 +2,7 @@ import { UploadCloud } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
+import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { useUI } from '../../state/UIProvider';
 import AlbumDetailPage from '../../pages/AlbumDetailPage';
 import AlbumsPage from '../../pages/AlbumsPage';
@@ -120,6 +121,12 @@ export function Shell() {
         <div className="flex min-h-0 flex-1">
           <main id="main-content" ref={mainRef} className="scroll-momentum min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
             <div key={location.pathname} className="mx-auto w-full max-w-[1440px] animate-fade-up px-4 pb-10 pt-5 sm:px-6 sm:pt-6 lg:px-8">
+              <ErrorBoundary
+                compact
+                resetKey={location.pathname}
+                title="This page couldn’t load"
+                description="This page hit an unexpected error. Your library and playback are unaffected — try again, or pick another page."
+              >
               <Routes>
                 <Route path="/" element={<HomePage />} />
                 <Route path="/library" element={<LibraryPage />} />
@@ -145,6 +152,7 @@ export function Shell() {
                 <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
                 <Route path="*" element={<NotFoundPage />} />
               </Routes>
+              </ErrorBoundary>
             </div>
           </main>
           <SidePanel />

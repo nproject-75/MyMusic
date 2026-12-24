@@ -18,7 +18,14 @@ export default function App() {
               <LibraryProvider>
                 <PlayerProvider>
                   <Shell />
-                  <GlobalOverlays />
+                  <ErrorBoundary
+                    compact
+                    title="A dialog couldn’t load"
+                    description="One of the pop-up windows hit an error. The rest of MyMusic is unaffected."
+                    className="fixed bottom-24 left-4 z-[120] w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-line bg-surface p-5 text-center shadow-glass"
+                  >
+                    <GlobalOverlays />
+                  </ErrorBoundary>
                 </PlayerProvider>
               </LibraryProvider>
             </CloudProvider>

@@ -367,7 +367,7 @@ export default function SettingsPage() {
                       <select
                         value={settings.offlineAudioCapMb}
                         onChange={(event) => void changeOfflineCap(Number(event.target.value))}
-                        className="h-9 rounded-lg border border-line bg-surface px-2 text-[12px] text-ink outline-none transition-colors hover:border-line-strong"
+                        className="h-9 rounded-lg border border-line bg-surface px-2 text-[12px] text-ink outline-none transition-colors hover:border-line-strong focus-visible:ring-2 focus-visible:ring-accent/60"
                         aria-label="Offline download limit"
                       >
                         {!OFFLINE_CAP_OPTIONS.includes(settings.offlineAudioCapMb) && (

@@ -2,7 +2,7 @@ import { AlertCircle, Check, Copy, FileAudio, FolderOpen, Loader2, MonitorSmartp
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ACCEPT_ATTRIBUTE, SUPPORTED_EXTENSIONS } from '../../lib/metadata';
 import { importFiles } from '../../lib/import';
-import { importPublicCloudFiles } from '../../lib/cloud/publicUploadService';
+import { importPublicCloudFiles, validateUploadFile } from '../../lib/cloud/publicUploadService';
 import { cn, formatBytes, uid } from '../../lib/utils';
 import { useCloudOptional } from '../../state/CloudProvider';
 import { useUI } from '../../state/UIProvider';
@@ -52,6 +52,28 @@ export function UploadDialog() {
         });
         return;
       }
+      // Pre-flight validation: reject non-audio files (and >50 MB cloud
+      // uploads) before anything is queued or uploaded, and say why.
+      const rejected: { file: File; reason: string }[] = [];
+      const accepted = files.filter((file) => {
+        const reason = validateUploadFile(file, cloudRequested ? 'cloud' : 'local');
+        if (reason) rejected.push({ file, reason });
+        return !reason;
+      });
+      if (rejected.length > 0) {
+        const [first] = rejected;
+        toast({
+          variant: 'error',
+          title: `${rejected.length} ${rejected.length === 1 ? 'file' : 'files'} not accepted`,
+          description:
+            rejected.length === 1
+              ? `“${first.file.name}” — ${first.reason}`
+              : `${rejected.map((entry) => entry.file.name).join(', ')} — ${first.reason}`,
+        });
+      }
+      if (accepted.length === 0) return;
+      files = accepted;
+
       const initial: ImportItem[] = files.map((file) => ({
         id: uid('imp'),
         fileName: file.name,

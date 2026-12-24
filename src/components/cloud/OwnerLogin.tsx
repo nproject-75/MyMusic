@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { humanizeSupabaseError } from '../../lib/cloud/errors';
 import { useAuth } from '../../state/AuthProvider';
 import { useCloudOptional } from '../../state/CloudProvider';
 
@@ -31,7 +32,7 @@ export function OwnerLogin() {
       await auth.signInWithOtp(email.trim());
       setSent(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The magic link could not be sent.');
+      setError(humanizeSupabaseError(err, { fallback: 'The magic link could not be sent. Please try again.' }));
     } finally {
       setBusy(false);
     }

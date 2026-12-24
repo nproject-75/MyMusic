@@ -3,6 +3,7 @@ import { fingerprintFile } from '../fingerprint';
 import { extensionOf, guessMimeType, isProbablyAudio, probeAudioDuration, readTags } from '../metadata';
 import { formatBytes, uid } from '../utils';
 import type { ImportItem, ImportSummary } from '../../types';
+import { humanizeSupabaseError } from './errors';
 import { serviceErrorMessage } from './friendsService';
 import { friendlyUploadError, uploadViaXhr } from './uploadService';
 import type { CloudClient, PublicCloudTrackRow } from './types';
@@ -24,6 +25,26 @@ import type { CloudClient, PublicCloudTrackRow } from './types';
 
 /** Bucket/table cap from 0001_init.sql: 50 MiB per file. */
 export const MAX_PUBLIC_FILE_BYTES = 52_428_800;
+
+/**
+ * Pre-flight validation shared by the upload dialog (before anything is
+ * queued) and the import loops. Returns a human-readable rejection
+ * reason, or null when the file may proceed. Cloud uploads additionally
+ * enforce the bucket's 50 MiB cap; local imports have no size cap (the
+ * browser's IndexedDB quota is reported separately if it fills).
+ */
+export function validateUploadFile(file: File, destination: 'local' | 'cloud'): string | null {
+  if (!isProbablyAudio(file)) {
+    return 'Not a supported audio file. Only audio files (MP3, M4A, WAV, FLAC, OGG, opus, AAC, AIFF…) can be imported.';
+  }
+  if (file.size === 0) {
+    return 'This file is empty (0 bytes).';
+  }
+  if (destination === 'cloud' && file.size > MAX_PUBLIC_FILE_BYTES) {
+    return `This file is larger than the ${formatBytes(MAX_PUBLIC_FILE_BYTES)} cloud upload limit (${formatBytes(file.size)}). Choose a smaller file.`;
+  }
+  return null;
+}
 
 export interface PublicUploadFileCallbacks {
   onProgress?: (percent: number) => void;
@@ -58,6 +79,10 @@ function friendlyPublicUploadError(error: unknown): string {
   if (/413|payload too large|request entity too large/i.test(message)) {
     return `This file is larger than the ${formatBytes(MAX_PUBLIC_FILE_BYTES)} cloud upload limit. Choose a smaller file.`;
   }
+  // Paused project, exhausted quota and network failures get their own
+  // sentences; anything else falls through to the generic upload mapper.
+  const humanized = humanizeSupabaseError(error, { fallback: '' });
+  if (humanized && humanized !== message) return humanized;
   return friendlyUploadError(error);
 }
 
@@ -135,12 +160,8 @@ export async function uploadPublicCloudFile(
   callbacks: PublicUploadFileCallbacks = {},
 ): Promise<PublicUploadOutcome> {
   if (callbacks.signal?.aborted) throw new DOMException('Upload cancelled.', 'AbortError');
-  if (!isProbablyAudio(file)) throw new Error('Not a supported audio file.');
-  if (file.size > MAX_PUBLIC_FILE_BYTES) {
-    throw new Error(
-      `This file is larger than the ${formatBytes(MAX_PUBLIC_FILE_BYTES)} cloud upload limit (${formatBytes(file.size)}). Choose a smaller file.`,
-    );
-  }
+  const rejection = validateUploadFile(file, 'cloud');
+  if (rejection) throw new Error(rejection);
 
   const [{ tags, warning }, fingerprint] = await Promise.all([
     readTags(file),
@@ -319,16 +340,9 @@ export async function importPublicCloudFiles(
     }
 
     try {
-      if (!isProbablyAudio(file)) {
-        advance({ status: 'error', message: 'Not a supported audio file.', progress: 100 });
-        continue;
-      }
-      if (file.size > MAX_PUBLIC_FILE_BYTES) {
-        advance({
-          status: 'error',
-          message: `This file is larger than the ${formatBytes(MAX_PUBLIC_FILE_BYTES)} cloud upload limit (${formatBytes(file.size)}). Choose a smaller file.`,
-          progress: 100,
-        });
+      const rejection = validateUploadFile(file, 'cloud');
+      if (rejection) {
+        advance({ status: 'error', message: rejection, progress: 100 });
         continue;
       }
 
