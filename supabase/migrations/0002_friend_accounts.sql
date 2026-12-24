@@ -2,7 +2,7 @@
 -- MyMusic — 0002: optional friend accounts (architecture A foundation)
 -- =====================================================================
 -- Apply AFTER 0001_init.sql. This migration only ADDS tables, policies,
--- RPCs and a private `avatars` bucket; it does not alter architecture B
+-- RPCs and (via 0002_storage.sql) a private `avatars` bucket; it does not alter architecture B
 -- (cloud_tracks stays public-read / owner-write, the `music` bucket
 -- stays public, anonymous listening keeps working with no account).
 --
@@ -449,52 +449,9 @@ revoke all on function public.delete_my_account() from anon;
 grant execute on function public.delete_my_account() to authenticated;
 
 -- ---------------------------------------------------------------------
--- Storage: PRIVATE avatars bucket (the public `music` bucket is
--- untouched). Authenticated users read; writes only under <uid>/.
+-- Storage (PRIVATE avatars bucket + policies) lives in
+-- 0002_storage.sql — apply it IMMEDIATELY after this file. Same split
+-- rationale as 0001_storage.sql: storage.* DDL runs as
+-- supabase_storage_admin inside a guarded DO block so the Dashboard SQL
+-- Editor (postgres) cannot abort the migration with 42501.
 -- ---------------------------------------------------------------------
-
-insert into storage.buckets (id, name, public)
-values ('avatars', 'avatars', false)
-on conflict (id) do update
-set name = excluded.name, public = false;
-
-drop policy if exists avatars_select_authenticated on storage.objects;
-create policy avatars_select_authenticated
-on storage.objects
-for select
-to authenticated
-using (bucket_id = 'avatars');
-
-drop policy if exists avatars_insert_own_prefix on storage.objects;
-create policy avatars_insert_own_prefix
-on storage.objects
-for insert
-to authenticated
-with check (
-  bucket_id = 'avatars'
-  and starts_with(name, auth.uid()::text || '/')
-);
-
-drop policy if exists avatars_update_own_prefix on storage.objects;
-create policy avatars_update_own_prefix
-on storage.objects
-for update
-to authenticated
-using (
-  bucket_id = 'avatars'
-  and starts_with(name, auth.uid()::text || '/')
-)
-with check (
-  bucket_id = 'avatars'
-  and starts_with(name, auth.uid()::text || '/')
-);
-
-drop policy if exists avatars_delete_own_prefix on storage.objects;
-create policy avatars_delete_own_prefix
-on storage.objects
-for delete
-to authenticated
-using (
-  bucket_id = 'avatars'
-  and starts_with(name, auth.uid()::text || '/')
-);

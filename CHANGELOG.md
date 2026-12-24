@@ -7,6 +7,15 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Dashboard-safe staging bootstrap** — storage DDL split out of
+  `0001_init.sql` / `0002_friend_accounts.sql` into guarded
+  `0001_storage.sql` / `0002_storage.sql` (attempt
+  `set local role supabase_storage_admin` inside a DO block; on
+  insufficient privilege a NOTICE prints the exact Storage-UI fallback
+  instead of aborting with 42501). Policy semantics unchanged; all
+  migrations idempotent. `scripts/staging/bootstrap.sql` applies
+  0001+0002+0003 in one paste, `scripts/staging/verify.sql` proves the
+  result row by row.
 - **Friend accounts (optional, `0002_friend_accounts.sql`)** — email +
   password sign-up with username profiles, own-rows sync tables
   (favorites/playlists with tombstones, listening history), friendships,

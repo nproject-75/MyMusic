@@ -29,6 +29,8 @@ import psycopg
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = Path(__file__).resolve().parent / "harness.sql"
 INIT = ROOT / "supabase" / "migrations" / "0001_init.sql"
+STORAGE1 = ROOT / "supabase" / "migrations" / "0001_storage.sql"
+STORAGE2 = ROOT / "supabase" / "migrations" / "0002_storage.sql"
 FRIENDS = ROOT / "supabase" / "migrations" / "0002_friend_accounts.sql"
 SOCIAL = ROOT / "supabase" / "migrations" / "0003_friend_social.sql"
 
@@ -112,8 +114,13 @@ def main() -> int:
         """
     )
     server.psql("\\set ON_ERROR_STOP on\n" + INIT.read_text())
+    # Storage DDL is split into its own guarded files (hosted postgres
+    # cannot CREATE POLICY on storage.objects — 42501). Locally the
+    # superuser SET LOCAL ROLEs to supabase_storage_admin, so these run.
+    server.psql("\\set ON_ERROR_STOP on\n" + STORAGE1.read_text())
     # 0002 adds friend accounts AFTER 0001 without altering B tables.
     server.psql("\\set ON_ERROR_STOP on\n" + FRIENDS.read_text())
+    server.psql("\\set ON_ERROR_STOP on\n" + STORAGE2.read_text())
     server.psql("\\set ON_ERROR_STOP on\n" + SOCIAL.read_text())
 
     admin = psycopg.connect(uri, autocommit=True)

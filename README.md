@@ -165,11 +165,15 @@ src/
     db.ts       Dexie schema (v4: sync journals) + settings store
   pages/        Home, Songs, Albums, Artists, Playlists, Settings, …
   state/        Settings, UI, Auth, Cloud, Library, Player providers
-supabase/migrations/   0001_init.sql = owner-public catalogue + bucket + RLS
+supabase/migrations/   0001_init.sql = owner-public catalogue + RLS
+                       0001_storage.sql = public music bucket (guarded)
                        0002_friend_accounts.sql = profiles, own-rows sync
-                       tables, friendships, private avatars bucket
+                       tables, friendships, RPCs
+                       0002_storage.sql = private avatars bucket (guarded)
                        0003_friend_social.sql = username search, cancel
                        request, friend play-count RPCs
+scripts/staging/       bootstrap.sql = all five migrations, one paste;
+                       verify.sql = read-only ok/FAIL checks
 tests/                 vitest unit/UI suites (Supabase mocked) +
                        tests/database/ local-PostgreSQL RLS proofs
 docs/SETUP.md          step-by-step cloud + deploy guide

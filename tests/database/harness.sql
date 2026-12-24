@@ -12,12 +12,20 @@
 create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;
+-- Owner of the storage tables, mirroring hosted Supabase. The split
+-- storage migrations SET LOCAL ROLE to it; the local test superuser may
+-- switch to any role, exactly like the Management API admin can.
+create role supabase_storage_admin nologin;
 
 create schema auth;
 create schema storage;
 
-grant usage on schema auth to anon, authenticated, service_role;
-grant usage on schema storage to anon, authenticated, service_role;
+-- On hosted Supabase the storage schema itself is owned by
+-- supabase_storage_admin; mirror that so SET LOCAL ROLE DDL can run.
+alter schema storage owner to supabase_storage_admin;
+
+grant usage on schema auth to anon, authenticated, service_role, supabase_storage_admin;
+grant usage on schema storage to anon, authenticated, service_role, supabase_storage_admin;
 grant usage on schema public to anon, authenticated, service_role;
 
 -- Supabase-shaped Auth user stub (columns used by the migrations).
@@ -63,6 +71,9 @@ create table storage.objects (
   created_at timestamptz not null default now(),
   unique (bucket_id, name)
 );
+
+alter table storage.buckets owner to supabase_storage_admin;
+alter table storage.objects owner to supabase_storage_admin;
 
 alter table storage.buckets enable row level security;
 alter table storage.objects enable row level security;

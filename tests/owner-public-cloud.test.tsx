@@ -67,10 +67,11 @@ afterEach(() => {
 });
 
 describe('0001_init.sql (owner-public schema)', () => {
-  const sql = readFileSync(
-    path.join(process.cwd(), 'supabase', 'migrations', '0001_init.sql'),
-    'utf8',
-  );
+  // Storage DDL lives in 0001_storage.sql (guarded DO block); schema
+  // assertions run over the concatenated pair.
+  const readMigration = (name: string) =>
+    readFileSync(path.join(process.cwd(), 'supabase', 'migrations', name), 'utf8');
+  const sql = readMigration('0001_init.sql') + '\n' + readMigration('0001_storage.sql');
   const lower = sql.toLowerCase();
 
   it('creates cloud_tracks with the planned columns', () => {
@@ -107,7 +108,7 @@ describe('0001_init.sql (owner-public schema)', () => {
 
   it('creates a public-read audio bucket capped at 50 MiB with owner-only writes', () => {
     expect(lower).toContain("insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)");
-    expect(lower).toContain("'music',\n  'music',\n  true,\n  52428800");
+    expect(lower).toMatch(/'music',\s*'music',\s*true,\s*52428800,/);
     expect(sql).toContain('52428800'); // 50 MiB
     for (const mime of ['audio/mpeg', 'audio/mp4', 'audio/flac', 'audio/ogg', 'audio/wav']) {
       expect(sql).toContain(`'${mime}'`);

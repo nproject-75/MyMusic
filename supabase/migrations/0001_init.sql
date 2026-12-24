@@ -1,7 +1,8 @@
 -- MyMusic — Phase 2 init (owner-public cloud library)
 -- =====================================================================
--- Paste this ENTIRE file into Dashboard -> SQL Editor -> New query -> Run
--- on a FRESH Supabase project. It is written to be safely re-runnable.
+-- Apply this file, then 0001_storage.sql, in Dashboard -> SQL Editor
+-- (or paste scripts/staging/bootstrap.sql once for 0001+0002+0003).
+-- Everything is idempotent and safe to re-run after a partial apply.
 --
 -- Model:
 --   * Table public.cloud_tracks holds the owner's public catalogue.
@@ -111,80 +112,11 @@ to authenticated
 using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'owner');
 
 -- ---------------------------------------------------------------------
--- Storage bucket "music": public read, 50 MiB cap, audio MIME types
+-- Storage ("music" bucket + policies) lives in 0001_storage.sql —
+-- apply it IMMEDIATELY after this file. It is split out because
+-- storage.objects is owned by supabase_storage_admin: the SQL Editor's
+-- postgres role cannot CREATE POLICY on it (42501), so the storage file
+-- runs its DDL inside a guarded DO block (set local role
+-- supabase_storage_admin, NOTICE + Storage-UI fallback on failure).
+-- scripts/staging/bootstrap.sql applies everything in order at once.
 -- ---------------------------------------------------------------------
-
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values (
-  'music',
-  'music',
-  true,
-  52428800,
-  array[
-    'audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/aac',
-    'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/opus',
-    'audio/flac', 'audio/x-flac', 'audio/webm',
-    'audio/aiff', 'audio/x-aiff'
-  ]
-)
-on conflict (id) do update
-set
-  name = excluded.name,
-  public = true,
-  file_size_limit = excluded.file_size_limit,
-  allowed_mime_types = excluded.allowed_mime_types;
-
--- ---------------------------------------------------------------------
--- Storage policies: read for all, write/delete/update owner-role only.
--- (If the legacy private-sharing migrations ran on this project, remove
--- their authenticated-only music policies first.)
--- ---------------------------------------------------------------------
-
-alter table storage.objects enable row level security;
-
-drop policy if exists music_objects_select on storage.objects;
-drop policy if exists music_objects_insert on storage.objects;
-drop policy if exists music_objects_delete_own on storage.objects;
-drop policy if exists music_public_read on storage.objects;
-drop policy if exists music_owner_insert on storage.objects;
-drop policy if exists music_owner_update on storage.objects;
-drop policy if exists music_owner_delete on storage.objects;
-
-create policy music_public_read
-on storage.objects
-for select
-to anon, authenticated
-using (bucket_id = 'music');
-
-create policy music_owner_insert
-on storage.objects
-for insert
-to authenticated
-with check (
-  bucket_id = 'music'
-  and (auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
-  and name ~ '^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?(\.[A-Za-z0-9]+)?$'
-);
-
-create policy music_owner_update
-on storage.objects
-for update
-to authenticated
-using (
-  bucket_id = 'music'
-  and (auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
-)
-with check (
-  bucket_id = 'music'
-  and (auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
-  and name ~ '^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?(\.[A-Za-z0-9]+)?$'
-);
-
-create policy music_owner_delete
-on storage.objects
-for delete
-to authenticated
-using (
-  bucket_id = 'music'
-  and (auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
-);

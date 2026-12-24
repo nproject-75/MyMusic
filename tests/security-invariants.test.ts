@@ -27,7 +27,13 @@ const stripComments = (sql: string) =>
     .join('\n')
     .toLowerCase();
 
-const sql2 = stripComments(read(path.join('supabase', 'migrations', '0002_friend_accounts.sql')));
+// Storage DDL for the avatars bucket lives in 0002_storage.sql (guarded
+// supabase_storage_admin DO block); audit the concatenated pair.
+const sql2 = stripComments(
+  read(path.join('supabase', 'migrations', '0002_friend_accounts.sql')) +
+    '\n' +
+    read(path.join('supabase', 'migrations', '0002_storage.sql')),
+);
 const sql3 = stripComments(read(path.join('supabase', 'migrations', '0003_friend_social.sql')));
 const both = sql2 + '\n' + sql3;
 
@@ -92,7 +98,7 @@ describe('0002 user tables: RLS on, anon revoked, own-rows policies', () => {
   });
 });
 
-describe('avatars bucket (0002): private, authenticated-only policies', () => {
+describe('avatars bucket (0002_storage.sql): private, authenticated-only policies', () => {
   it('creates the bucket with public = false', () => {
     expect(sql2).toMatch(/insert into storage\.buckets[\s\S]*?'avatars',\s*'avatars',\s*false/);
   });
@@ -190,5 +196,28 @@ describe('client key hygiene: anon key only, never a service-role key', () => {
   it('.env.example ships no service-role variable', () => {
     const env = read('.env.example').toLowerCase();
     expect(env).not.toMatch(/service[_-]?role[a-z_]*\s*=/);
+  });
+});
+
+describe('staging bootstrap (scripts/staging/bootstrap.sql)', () => {
+  const bootstrap = read(path.join('scripts', 'staging', 'bootstrap.sql'));
+
+  it('applies all five migrations in order', () => {
+    const iInit = bootstrap.indexOf('create table if not exists public.cloud_tracks');
+    const iStorage1 = bootstrap.indexOf('music_public_read');
+    const iFriends = bootstrap.indexOf('create table if not exists public.profiles');
+    const iStorage2 = bootstrap.indexOf('avatars_insert_own_prefix');
+    const iSocial = bootstrap.indexOf('function public.friend_play_count');
+    for (const i of [iInit, iStorage1, iFriends, iStorage2, iSocial]) {
+      expect(i).toBeGreaterThanOrEqual(0);
+    }
+    expect(iInit).toBeLessThan(iStorage1);
+    expect(iStorage1).toBeLessThan(iFriends);
+    expect(iFriends).toBeLessThan(iStorage2);
+    expect(iStorage2).toBeLessThan(iSocial);
+  });
+
+  it('carries both guarded storage blocks', () => {
+    expect(bootstrap.match(/execute 'set local role supabase_storage_admin'/g) ?? []).toHaveLength(2);
   });
 });

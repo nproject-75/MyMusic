@@ -9,7 +9,12 @@ Use disposable email addresses for friend accounts.
 
 ## Preconditions
 
-- [ ] Migrations 0001, 0002, 0003 applied in order, no errors.
+- [ ] `scripts/staging/bootstrap.sql` applied (one paste, §2 of
+      [SETUP.md](SETUP.md) — or some other agent/Management-API run of the
+      five migrations in order). Storage NOTICE fallbacks, if any, completed
+      in Dashboard → Storage.
+- [ ] `scripts/staging/verify.sql` pasted after applying: **every row
+      `ok`** (tables, RLS, policy counts, bucket flags, anon denials).
 - [ ] Owner auth user exists with `app_metadata.role = 'owner'`.
 - [ ] App origins (staging URL) added to Authentication → URL Configuration
       redirect URLs.

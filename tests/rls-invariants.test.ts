@@ -1,6 +1,6 @@
 /**
  * Static invariants for the owner-public catalogue security model in
- * supabase/migrations/0001_init.sql (behavioural proof against a real
+ * supabase/migrations/0001_init.sql + 0001_storage.sql (behavioural proof against a real
  * PostgreSQL lives in tests/database/test_cloud_rls.py):
  *
  * - anon may SELECT cloud_tracks and read the public `music` bucket
@@ -12,10 +12,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const sql = readFileSync(
-  path.join(process.cwd(), 'supabase', 'migrations', '0001_init.sql'),
-  'utf8',
-).toLowerCase();
+// Storage DDL lives in 0001_storage.sql (hosted postgres cannot CREATE
+// POLICY on storage.objects); invariants run over the concatenated pair.
+const readMigration = (name: string) =>
+  readFileSync(path.join(process.cwd(), 'supabase', 'migrations', name), 'utf8').toLowerCase();
+const sql = readMigration('0001_init.sql') + '\n' + readMigration('0001_storage.sql');
 
 interface PolicyInfo {
   table: string;
@@ -74,7 +75,7 @@ describe('cloud_tracks RLS (0001_init.sql)', () => {
   });
 });
 
-describe('music storage bucket RLS (0001_init.sql)', () => {
+describe('music storage bucket RLS (0001_storage.sql)', () => {
   it('creates a public bucket with the 50 MiB cap', () => {
     expect(sql).toContain('52428800');
     expect(sql).toMatch(/insert into storage\.buckets[\s\S]*?'music',\s*true,/);

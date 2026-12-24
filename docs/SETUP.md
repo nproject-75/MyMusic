@@ -25,37 +25,73 @@ This sets up the hybrid cloud model:
    recommended; the free plan is fine).
 2. Wait until the project finishes provisioning, then open it.
 
-## 2. Run the schema (SQL editor)
+## 2. Run the schema (one paste)
 
-Apply the three migrations **in order** — each is safe to re-run:
+The schema ships as five idempotent files in `supabase/migrations/`, and
+everything can be applied in **one paste**:
 
-1. Open **SQL Editor → New query**, paste
-   [`supabase/migrations/0001_init.sql`](../supabase/migrations/0001_init.sql),
-   click **Run**. It creates:
-   - table `public.cloud_tracks`
-     (`id, title, artist, album, year, genre, duration, fingerprint,
-     file_size, storage_path, artwork_path, created_at`),
-   - public-read RLS on it (writes need `app_metadata.role = 'owner'`),
-   - a **public-read** Storage bucket `music` with a 50 MiB per-file cap
-     and audio-only MIME types; write/delete are owner-role only.
-2. Run [`supabase/migrations/0002_friend_accounts.sql`](../supabase/migrations/0002_friend_accounts.sql).
-   It adds the friend-account layer **without touching 0001's model**:
-   - `profiles` (id = auth user, unique username, display name, avatar
-     path, created_at) fed by a trigger on new sign-ups,
-   - own-rows tables `user_favorites`, `user_playlists` (with tombstones),
-     `listening_history`, plus `friendships`, `friend_requests`, `blocks`,
-   - the `respond_request` RPC and a self-only `delete_my_account()`,
-   - a **private** `avatars` storage bucket whose policies pin every
-     object to its owner's `<uid>/…` prefix.
-   Anon has no grants or policies on any of these tables.
-3. Run [`supabase/migrations/0003_friend_social.sql`](../supabase/migrations/0003_friend_social.sql)
-   for the social layer: `search_users_by_username` (min. 2 characters,
-   reports the relationship state to the caller), `cancel_friend_request`
-   (sender-only), and `friend_play_count` (friends-only total). All three
-   revoke EXECUTE from anon/public and grant it to authenticated only.
+- **Easiest (recommended):** paste the whole of
+  [`scripts/staging/bootstrap.sql`](../scripts/staging/bootstrap.sql) into
+  **SQL Editor → New query → Run**. It applies, in order:
 
-Do not apply the legacy private-sharing migrations (`20261223*.sql`) to the
-same project: they were removed from this branch, are archived on
+  1. `0001_init.sql` — `public.cloud_tracks` catalogue (public-read,
+     owner-role writes), its RLS policies and indexes.
+  2. `0001_storage.sql` — the public `music` bucket (50 MiB cap, audio
+     MIME allowlist) + its 4 `storage.objects` policies.
+  3. `0002_friend_accounts.sql` — friend-account tables (profiles,
+     `user_favorites`, `user_playlists`, `listening_history`,
+     `friendships`, `friend_requests`, `blocks`), the profile trigger,
+     `respond_request` / `delete_my_account()` RPCs. Anon has no grants
+     or policies on any of these.
+  4. `0002_storage.sql` — the **private** `avatars` bucket + its 4
+     policies (authenticated read; writes only under your `<uid>/…`
+     prefix).
+  5. `0003_friend_social.sql` — `search_users_by_username`,
+     `cancel_friend_request`, `friend_play_count` RPCs (EXECUTE revoked
+     from anon/public).
+
+- **Or apply the five files individually, in the same order.** Each file
+  is safe to re-run — including after a failed or partial earlier apply
+  (`create table if not exists`, `drop policy if exists` before every
+  `create policy`, bucket upserts, `create or replace function`).
+
+> **Storage gotcha (why the split?):** `storage.buckets` /
+> `storage.objects` are owned by `supabase_storage_admin`. The SQL
+> Editor runs as `postgres`, which cannot `CREATE POLICY` on
+> `storage.objects` (error 42501). The two `*_storage.sql` files
+> therefore run their DDL inside a guarded DO block that attempts
+> `set local role supabase_storage_admin` first. If your role cannot
+> switch, the block raises a **NOTICE** with the exact fallback steps
+> and the rest of the migration still applies — nothing aborts.
+
+**Storage-UI fallback (only if a storage NOTICE appears):**
+
+1. **Storage → New bucket** → `music`: **Public bucket ON**, file size
+   limit `52428800` (50 MiB), allowed MIME types `audio/mpeg, audio/mp4,
+   audio/x-m4a, audio/aac, audio/wav, audio/x-wav, audio/ogg,
+   audio/opus, audio/flac, audio/x-flac, audio/webm, audio/aiff,
+   audio/x-aiff`.
+2. **Storage → Policies** (`storage.objects`) → add `music_public_read`
+   (SELECT, to anon + authenticated, `bucket_id = 'music'`) and
+   `music_owner_insert` / `music_owner_update` / `music_owner_delete`
+   (authenticated, `app_metadata.role = 'owner'` gates — exact
+   expressions in `0001_storage.sql`).
+3. **Storage → New bucket** → `avatars`: **Public bucket OFF**.
+4. Add `avatars_select_authenticated` (SELECT, authenticated,
+   `bucket_id = 'avatars'`) and `avatars_insert_own_prefix` /
+   `avatars_update_own_prefix` / `avatars_delete_own_prefix`
+   (authenticated, own-`<uid>/` prefix — exact expressions in
+   `0002_storage.sql`).
+
+**Verify (always do this):** paste
+[`scripts/staging/verify.sql`](../scripts/staging/verify.sql) into the
+SQL Editor. Every row must say `ok` — it checks tables, RLS switches,
+policy counts, bucket flags/limits, and anon-denial privileges. Fix any
+`FAIL` row via the steps above and re-run verify (and bootstrap — it is
+idempotent).
+
+Do not apply the legacy private-sharing migrations (`20261223*.sql`) to
+the same project: they were removed from this branch, are archived on
 `archive/v2-friends-system` (see [docs/v2/salvage-map.md](v2/salvage-map.md)),
 and define a conflicting private-bucket model.
 
@@ -139,6 +175,7 @@ capacitor://localhost/**
   put songs here that you are happy for anyone with the link to stream.
   Object paths are unguessable UUIDs, but they are listed on purpose via
   the public catalogue — do not store private songs in this bucket.
+- Schema check: run `scripts/staging/verify.sql` (§2) — all rows `ok`.
 - Friend smoke check: sign up at `/signup` with a username, like a cloud
   song, then sign in from a second browser profile — the like should
   appear (sync). Full manual script: [docs/STAGING.md](STAGING.md).
@@ -220,6 +257,11 @@ bucket).
   blank page** — check **Authentication → Providers → Email** (confirmations
   on/off as intended) and that your origin is in the redirect URLs (§5);
   reset links must land on `/update-password`.
+- **42501 “must be owner of table objects” while applying SQL** — the
+  storage layer needs `supabase_storage_admin` (see §2). Re-run via
+  `bootstrap.sql` (its guarded DO blocks handle this or print the exact
+  Storage-UI steps), finish those steps in **Storage → Policies**, then
+  confirm with `verify.sql`. The table/RPC layers are unaffected.
 - **Signed in but likes don't sync** — sync is pausable per device:
   Settings → Account, or the avatar menu footer. Also confirm the project
   isn't paused (§7) and that 0002 was applied (friends tables exist).
