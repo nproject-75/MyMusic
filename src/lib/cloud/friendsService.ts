@@ -4,6 +4,7 @@ import type {
   FriendRequestRow,
   FriendRequestWithProfile,
   RespondRequestOutcome,
+  UserSearchResult,
 } from './types';
 import { serviceErrorMessage as genericServiceErrorMessage } from './errors';
 
@@ -17,7 +18,7 @@ import { serviceErrorMessage as genericServiceErrorMessage } from './errors';
  * which returns 'accepted' | 'declined' | 'blocked'.
  */
 
-const PROFILE_COLUMNS = 'id, username, display_name, avatar_url';
+const PROFILE_COLUMNS = 'id, username, display_name, avatar_url, created_at';
 
 function serviceErrorMessage(error: unknown, fallback: string): string {
   const message =
@@ -29,6 +30,12 @@ function serviceErrorMessage(error: unknown, fallback: string): string {
   }
   if (message.includes('only the recipient')) {
     return 'Only the person who received the request can respond to it.';
+  }
+  if (message.includes('only the sender')) {
+    return 'Only the person who sent the request can cancel it.';
+  }
+  if (message.includes('visible to friends only')) {
+    return 'Play counts are visible to friends only.';
   }
   if (message.includes('already handled')) {
     return 'This request has already been handled.';
@@ -45,17 +52,41 @@ async function unwrap<T>(query: PromiseLike<{ data: T; error: unknown }>, fallba
   return data;
 }
 
-/** Username search over profiles (readable by any signed-in user per
- *  0002 RLS). The caller derives friendship state from the loaded
- *  friends/requests/blocked lists. */
-export async function searchUsers(client: CloudClient, query: string): Promise<FriendProfile[]> {
+/** Username search via the search_users_by_username RPC (migration
+ *  0003, ported from architecture A): min 2 chars enforced client- and
+ *  server-side; each result carries is_self + friendship_state so the
+ *  UI renders the right action without extra round-trips. */
+export async function searchUsers(client: CloudClient, query: string): Promise<UserSearchResult[]> {
   const q = query.trim();
   if (q.length < 2) return [];
-  const data = await unwrap<FriendProfile[]>(
-    client.from('profiles').select(PROFILE_COLUMNS).ilike('username', `%${q}%`).limit(10),
-    'User search failed.',
+  const { data, error } = await client.rpc('search_users_by_username', { p_query: q });
+  if (error) throw new Error(serviceErrorMessage(error, 'User search failed.'));
+  return (data as UserSearchResult[] | null) ?? [];
+}
+
+/** Cancel a request the caller SENT (migration 0003 RPC, sender-only,
+ *  pending-only). Marks it declined server-side. */
+export async function cancelFriendRequest(client: CloudClient, requestId: string): Promise<void> {
+  const { error } = await client.rpc('cancel_friend_request', { p_request_id: requestId });
+  if (error) throw new Error(serviceErrorMessage(error, 'Request could not be cancelled.'));
+}
+
+/** Total play count for a friend profile (migration 0003 RPC). The RPC
+ *  raises for non-friends — callers treat that as "count not shown". */
+export async function getFriendPlayCount(client: CloudClient, userId: string): Promise<number> {
+  const { data, error } = await client.rpc('friend_play_count', { p_user_id: userId });
+  if (error) throw new Error(serviceErrorMessage(error, 'Play count could not be loaded.'));
+  const n = Number(data);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** Ids of users who have blocked the caller (for friend-profile state). */
+export async function listReceivedBlocks(client: CloudClient, userId: string): Promise<string[]> {
+  const rows = await unwrap<{ blocker_id: string }[]>(
+    client.from('blocks').select('blocker_id').eq('blocked_id', userId),
+    'Block list could not be loaded.',
   );
-  return data ?? [];
+  return (rows ?? []).map((r) => r.blocker_id);
 }
 
 export async function getProfile(client: CloudClient, userId: string): Promise<FriendProfile | null> {

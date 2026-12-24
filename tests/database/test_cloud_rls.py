@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HARNESS = Path(__file__).resolve().parent / "harness.sql"
 INIT = ROOT / "supabase" / "migrations" / "0001_init.sql"
 FRIENDS = ROOT / "supabase" / "migrations" / "0002_friend_accounts.sql"
+SOCIAL = ROOT / "supabase" / "migrations" / "0003_friend_social.sql"
 
 OWNER_ID = uuid.UUID("11111111-1111-4111-8111-111111111111")
 VISITOR_ID = uuid.UUID("22222222-2222-4222-8222-222222222222")
@@ -113,6 +114,7 @@ def main() -> int:
     server.psql("\\set ON_ERROR_STOP on\n" + INIT.read_text())
     # 0002 adds friend accounts AFTER 0001 without altering B tables.
     server.psql("\\set ON_ERROR_STOP on\n" + FRIENDS.read_text())
+    server.psql("\\set ON_ERROR_STOP on\n" + SOCIAL.read_text())
 
     admin = psycopg.connect(uri, autocommit=True)
     sup = Actor.__new__(Actor)
@@ -389,6 +391,91 @@ def main() -> int:
         ("blocks sever friendship (trigger + respond RPC)", f_block_severs_friendship),
         ("avatars bucket: private, authenticated read, own-prefix writes", f_avatars_bucket),
         ("delete_my_account: anon denied, cascades all user rows", f_delete_my_account_cascades),
+    ]:
+        check(name, fn)
+
+
+    # ---------------- 0003: friends social layer ----------------
+
+    DAVE = uuid.UUID("88888888-8888-4888-8888-888888888888")
+    ERIN = uuid.UUID("99999999-9999-4999-8999-999999999999")
+    sup.exec(
+        "insert into auth.users (id, email, raw_user_meta_data) values (%s, %s, %s)",
+        (str(DAVE), "dave@example.test", json.dumps({"username": "dave", "display_name": "Dave D"})),
+    )
+    sup.exec(
+        "insert into auth.users (id, email, raw_user_meta_data) values (%s, %s, %s)",
+        (str(ERIN), "erin@example.test", json.dumps({"username": "erin", "display_name": "Erin E"})),
+    )
+    dave = Actor(uri, "authenticated", {"sub": str(DAVE), "role": "authenticated"})
+    erin = Actor(uri, "authenticated", {"sub": str(ERIN), "role": "authenticated"})
+
+    def search_state(actor, query, target_id):
+        rows = actor.exec("select id, is_self, friendship_state from public.search_users_by_username(%s)", (query,)).fetchall()
+        for rid, is_self, state in rows:
+            if str(rid) == str(target_id):
+                return is_self, state
+        return None
+
+    def s_search_rpc_states():
+        expect_denied(lambda: anon.exec("select * from public.search_users_by_username('dav')"), "anon search RPC")
+        require(alice.exec("select * from public.search_users_by_username('a')").fetchall() == [],
+                "query shorter than 2 chars returns nothing")
+        require(search_state(alice, "dav", DAVE) == (False, "none"), "dave starts as none for alice")
+        require(search_state(alice, "ali", ALICE) == (True, "self"), "alice finds herself as self")
+        # dave -> alice request flips both sides' states.
+        rid = dave.exec(
+            "insert into public.friend_requests (from_id, to_id) values (%s, %s) returning id",
+            (str(DAVE), str(ALICE))).fetchone()[0]
+        require(search_state(alice, "dav", DAVE) == (False, "request_received"), "alice sees request_received")
+        require(search_state(dave, "ali", ALICE) == (False, "request_sent"), "dave sees request_sent")
+        globals()["DAVE_REQ"] = rid
+
+    def s_request_lifecycle_and_play_count():
+        rid = globals()["DAVE_REQ"]
+        # dave plays 3 songs; alice (not yet friends) cannot see the count.
+        for i in range(3):
+            dave.exec("insert into public.listening_history (user_id, track_ref) values (%s, %s)", (str(DAVE), f"cloud:p{i}"))
+        expect_denied(lambda: alice.exec("select public.friend_play_count(%s)", (str(DAVE),)), "non-friend play count")
+        require(dave.one("select public.friend_play_count(%s)", (str(DAVE),)) == 3, "self play count = 3")
+        outcome = alice.exec("select public.respond_request(%s, true)", (str(rid),)).fetchone()[0]
+        require(outcome == "accepted", f"accept outcome {outcome}")
+        require(search_state(alice, "dav", DAVE) == (False, "friends"), "state friends after accept")
+        require(alice.one("select public.friend_play_count(%s)", (str(DAVE),)) == 3, "friend play count = 3")
+
+    def s_cancel_rules():
+        rid = erin.exec(
+            "insert into public.friend_requests (from_id, to_id) values (%s, %s) returning id",
+            (str(ERIN), str(ALICE))).fetchone()[0]
+        expect_denied(lambda: alice.exec("select public.cancel_friend_request(%s)", (str(rid),)), "recipient cannot cancel")
+        expect_denied(lambda: anon.exec("select public.cancel_friend_request(%s)", (str(rid),)), "anon cannot cancel")
+        # An already-handled (accepted) request cannot be cancelled either.
+        expect_denied(lambda: dave.exec("select public.cancel_friend_request(%s)", (str(globals()["DAVE_REQ"]),)),
+                      "cancel of accepted request")
+        outcome = erin.exec("select public.cancel_friend_request(%s)", (str(rid),)).fetchone()[0]
+        require(outcome == "cancelled", f"cancel outcome {outcome}")
+        require(sup.one("select status from public.friend_requests where id = %s", (str(rid),)) == "declined",
+                "cancelled request ends declined")
+        expect_denied(lambda: erin.exec("select public.cancel_friend_request(%s)", (str(rid),)), "double cancel")
+        require(search_state(alice, "eri", ERIN) == (False, "none"), "state back to none after cancel")
+
+    def s_block_severs_and_hides_count():
+        alice.exec("insert into public.blocks (blocker_id, blocked_id) values (%s, %s)", (str(ALICE), str(DAVE)))
+        require(sup.one("select count(*) from public.friendships where (user_id=%s and friend_id=%s) or (user_id=%s and friend_id=%s)",
+                        (str(ALICE), str(DAVE), str(DAVE), str(ALICE))) == 0, "block severs friendship")
+        require(search_state(alice, "dav", DAVE) == (False, "blocked"), "search reports blocked")
+        expect_denied(lambda: alice.exec("select public.friend_play_count(%s)", (str(DAVE),)), "ex-friend play count after block")
+
+    def s_anon_denied_new_rpcs():
+        expect_denied(lambda: anon.exec("select public.friend_play_count(%s)", (str(DAVE),)), "anon play count")
+        expect_denied(lambda: anon.exec("select public.cancel_friend_request(%s)", (str(globals()["DAVE_REQ"]),)), "anon cancel")
+
+    for name, fn in [
+        ("0003 search RPC: states self/none/received/sent, min-2, anon denied", s_search_rpc_states),
+        ("0003 lifecycle: accept -> friends; play count friends-only", s_request_lifecycle_and_play_count),
+        ("0003 cancel: sender-only pending; recipient/anon/double denied", s_cancel_rules),
+        ("0003 block severs friendship, hides play count, search=blocked", s_block_severs_and_hides_count),
+        ("0003 anon denied on cancel/play-count RPCs", s_anon_denied_new_rpcs),
     ]:
         check(name, fn)
 

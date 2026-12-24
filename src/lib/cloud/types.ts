@@ -33,6 +33,26 @@ export interface FriendProfile {
   username: string;
   display_name: string | null;
   avatar_url: string | null;
+  /** Profile creation time (friend profile page "joined" line). */
+  created_at?: string | null;
+}
+
+/**
+ * One row of search_users_by_username() (migration 0003): a minimal
+ * profile plus the caller's relationship state toward that user.
+ * 'blocked' means a block exists in either direction.
+ */
+export type FriendshipState =
+  | 'self'
+  | 'friends'
+  | 'request_sent'
+  | 'request_received'
+  | 'blocked'
+  | 'none';
+
+export interface UserSearchResult extends FriendProfile {
+  is_self: boolean;
+  friendship_state: FriendshipState;
 }
 
 export type FriendRequestStatus = 'pending' | 'accepted' | 'declined';

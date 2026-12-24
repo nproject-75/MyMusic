@@ -10,6 +10,7 @@ import ArtistDetailPage from '../../pages/ArtistDetailPage';
 import ArtistsPage from '../../pages/ArtistsPage';
 import ForgotPasswordPage from '../../pages/ForgotPasswordPage';
 import FriendsPage from '../../pages/FriendsPage';
+import FriendProfilePage from '../../pages/FriendProfilePage';
 import HomePage from '../../pages/HomePage';
 import LibraryPage from '../../pages/LibraryPage';
 import LikedPage from '../../pages/LikedPage';
@@ -52,7 +53,7 @@ export function Shell() {
   const location = useLocation();
 
   useEffect(() => {
-    const base = TITLES[location.pathname] ?? (location.pathname.startsWith('/albums/') ? 'Album' : location.pathname.startsWith('/artists/') ? 'Artist' : location.pathname.startsWith('/playlists/') ? 'Playlist' : '');
+    const base = TITLES[location.pathname] ?? (location.pathname.startsWith('/albums/') ? 'Album' : location.pathname.startsWith('/artists/') ? 'Artist' : location.pathname.startsWith('/playlists/') ? 'Playlist' : location.pathname.startsWith('/friends/') ? 'Friend profile' : '');
     document.title = base ? `${base} · MyMusic` : 'MyMusic — Personal Music Library';
   }, [location.pathname]);
 
@@ -149,6 +150,14 @@ export function Shell() {
                   element={
                     <RequireAuth>
                       <FriendsPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/friends/:friendId"
+                  element={
+                    <RequireAuth>
+                      <FriendProfilePage />
                     </RequireAuth>
                   }
                 />

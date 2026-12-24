@@ -32,6 +32,11 @@ import type { CloudClient } from '../src/lib/cloud/types';
 import { UIProvider } from '../src/state/UIProvider';
 import ForgotPasswordPage from '../src/pages/ForgotPasswordPage';
 import FriendsPage from '../src/pages/FriendsPage';
+import FriendProfilePage from '../src/pages/FriendProfilePage';
+import {
+  searchUsers as svcSearchUsers,
+  sendFriendRequest as svcSendFriendRequest,
+} from '../src/lib/cloud/friendsService';
 import LoginPage from '../src/pages/LoginPage';
 import ProfilePage from '../src/pages/ProfilePage';
 import SignupPage from '../src/pages/SignupPage';
@@ -124,6 +129,8 @@ interface FakeCloudOpts {
   userId?: string | null;
   tables?: Record<string, Row[]>;
   rpc?: (fn: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
+  /** Tables whose mutations resolve with a PostgREST-style error. */
+  failTables?: string[];
 }
 
 function makeFakeCloud(opts: FakeCloudOpts = {}) {
@@ -154,6 +161,9 @@ function makeFakeCloud(opts: FakeCloudOpts = {}) {
     b.delete = () => { state.op = 'delete'; return chain(); };
     b.then = (onFulfilled?: (v: { data: unknown; error: unknown }) => unknown, onRejected?: (e: unknown) => unknown) => {
       calls.push({ table, op: state.op, payload: state.payload, filters: [...state.filters] });
+      if (state.op !== 'select' && opts.failTables?.includes(table)) {
+        return Promise.resolve({ data: null, error: { message: 'network down' } }).then(onFulfilled, onRejected) as never;
+      }
       const rows = (tables[table] ?? []).filter((r) => rowMatches(r, state.filters));
       const result = state.op === 'select' ? { data: rows, error: null } : { data: null, error: null };
       return Promise.resolve(result).then(onFulfilled, onRejected);
@@ -610,22 +620,44 @@ describe('profile', () => {
 // Friends page
 // ---------------------------------------------------------------------
 
-describe('friends page', () => {
-  function friendsCloud() {
-    return makeFakeCloud({
-      userId: ME,
-      tables: {
-        profiles: [ME_PROFILE, FRIEND_PROFILE, OTHER_PROFILE, DAVE_PROFILE],
-        friendships: [{ user_id: ME, friend_id: FRIEND, created_at: '2026-01-01T00:00:00Z' }],
-        friend_requests: [
-          { id: 'req-1', from_id: OTHER, to_id: ME, status: 'pending', created_at: '2026-01-02T00:00:00Z', responded_at: null },
-        ],
-        blocks: [],
-        cloud_tracks: [],
-      },
-    });
+// Canned 0003 RPC behavior shared by the friends tests.
+const socialRpc = async (fn: string, args?: Record<string, unknown>) => {
+  if (fn === 'search_users_by_username') {
+    const q = String(args?.p_query ?? '').toLowerCase();
+    const rows = [
+      { ...DAVE_PROFILE, is_self: false, friendship_state: 'none' },
+      { ...OTHER_PROFILE, is_self: false, friendship_state: 'request_received' },
+      { ...FRIEND_PROFILE, is_self: false, friendship_state: 'friends' },
+      { ...ME_PROFILE, is_self: true, friendship_state: 'self' },
+    ].filter((row) => row.username.includes(q));
+    return { data: rows, error: null };
   }
+  if (fn === 'respond_request') return { data: 'accepted', error: null };
+  if (fn === 'cancel_friend_request') return { data: 'cancelled', error: null };
+  if (fn === 'friend_play_count') return { data: 42, error: null };
+  return { data: null, error: null };
+};
 
+function friendsCloud(extraTables: Record<string, Row[]> = {}, opts: { failTables?: string[] } = {}) {
+  return makeFakeCloud({
+    userId: ME,
+    failTables: opts.failTables,
+    rpc: socialRpc,
+    tables: {
+      profiles: [ME_PROFILE, FRIEND_PROFILE, OTHER_PROFILE, DAVE_PROFILE],
+      friendships: [{ user_id: ME, friend_id: FRIEND, created_at: '2026-01-01T00:00:00Z' }],
+      friend_requests: [
+        { id: 'req-1', from_id: OTHER, to_id: ME, status: 'pending', created_at: '2026-01-02T00:00:00Z', responded_at: null },
+      ],
+      blocks: [],
+      cloud_tracks: [],
+      ...extraTables,
+    },
+  });
+}
+
+
+describe('friends page', () => {
   it('lists friends, accepts an incoming request via respond_request RPC', async () => {
     const cloud = friendsCloud();
     wrap(<FriendsPage />, { auth: makeFakeAuth(sessionFor({ id: ME })), cloud });
@@ -667,5 +699,198 @@ describe('friends page', () => {
       const rpc = cloud.calls.find((c) => c.table === 'rpc:respond_request');
       expect(rpc?.payload).toEqual({ p_request_id: 'req-1', p_accept: false });
     });
+  });
+});
+
+// ---------------------------------------------------------------------
+// Friends social layer (0003): optimistic updates, cancel, friend
+// profile + play count, avatar-menu requests badge, anon denial.
+// ---------------------------------------------------------------------
+
+describe('friends social layer', () => {
+  it('username search is debounced (rapid typing = one RPC with the final query)', async () => {
+    const cloud = friendsCloud();
+    wrap(<FriendsPage />, { auth: makeFakeAuth(sessionFor({ id: ME })), cloud });
+    await screen.findByText('Bob B');
+
+    const input = screen.getByLabelText('Search users by username');
+    fireEvent.change(input, { target: { value: 'd' } });
+    fireEvent.change(input, { target: { value: 'da' } });
+    fireEvent.change(input, { target: { value: 'dav' } });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 600));
+    });
+    const searchCalls = cloud.calls.filter((c) => c.table === 'rpc:search_users_by_username');
+    expect(searchCalls).toHaveLength(1);
+    expect(searchCalls[0].payload).toEqual({ p_query: 'dav' });
+    expect(await screen.findByRole('button', { name: /send friend request to Dave D/i })).toBeTruthy();
+  });
+
+  it('service refuses sub-2-char searches without touching the RPC', async () => {
+    const cloud = makeFakeCloud({ userId: ME, rpc: socialRpc });
+    await expect(svcSearchUsers(cloud.client, 'a')).resolves.toEqual([]);
+    expect(cloud.calls.filter((c) => c.table === 'rpc:search_users_by_username')).toHaveLength(0);
+  });
+
+  it('optimistic send flips the row instantly and rolls back on failure', async () => {
+    const cloud = friendsCloud({}, { failTables: ['friend_requests'] });
+    wrap(<FriendsPage />, { auth: makeFakeAuth(sessionFor({ id: ME })), cloud });
+    await screen.findByText('Bob B');
+
+    fireEvent.change(screen.getByLabelText('Search users by username'), { target: { value: 'dav' } });
+    const add = await screen.findByRole('button', { name: /send friend request to Dave D/i }, { timeout: 4000 });
+
+    fireEvent.click(add);
+    // Optimistic: the search row flips to Requested synchronously.
+    expect(screen.getByText('Requested')).toBeTruthy();
+
+    // Failure rolls back: error toast + the Add button returns.
+    expect(await screen.findByText(/Something went wrong/)).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /send friend request to Dave D/i })).toBeTruthy();
+    expect(cloud.calls.some((c) => c.table === 'friend_requests' && c.op === 'insert')).toBe(true);
+  });
+
+  it('optimistic accept removes the request instantly, toasts, and calls the RPC', async () => {
+    const cloud = friendsCloud();
+    wrap(<FriendsPage />, { auth: makeFakeAuth(sessionFor({ id: ME })), cloud });
+    await screen.findByText('Bob B');
+    fireEvent.click(screen.getByRole('tab', { name: /requests/i }));
+    expect(await screen.findByText('Carol C')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /accept friend request from Carol C/i }));
+    // Optimistic: Carol leaves the incoming list immediately.
+    expect(screen.queryByText('Carol C')).toBeNull();
+
+    await waitFor(() => {
+      const rpc = cloud.calls.find((c) => c.table === 'rpc:respond_request');
+      expect(rpc?.payload).toEqual({ p_request_id: 'req-1', p_accept: true });
+    });
+    expect(await screen.findByText(/are now friends/)).toBeTruthy();
+  });
+
+  it('cancel a sent request via RPC with optimistic removal', async () => {
+    const cloud = friendsCloud({
+      friend_requests: [
+        { id: 'req-1', from_id: OTHER, to_id: ME, status: 'pending', created_at: '2026-01-02T00:00:00Z', responded_at: null },
+        { id: 'req-out', from_id: ME, to_id: DAVE, status: 'pending', created_at: '2026-01-03T00:00:00Z', responded_at: null },
+      ],
+    });
+    wrap(<FriendsPage />, { auth: makeFakeAuth(sessionFor({ id: ME })), cloud });
+    await screen.findByText('Bob B');
+
+    fireEvent.click(screen.getByRole('tab', { name: /sent/i }));
+    const cancel = await screen.findByRole('button', { name: /cancel friend request to Dave D/i });
+    fireEvent.click(cancel);
+    expect(screen.queryByRole('button', { name: /cancel friend request to Dave D/i })).toBeNull();
+
+    await waitFor(() => {
+      const rpc = cloud.calls.find((c) => c.table === 'rpc:cancel_friend_request');
+      expect(rpc?.payload).toEqual({ p_request_id: 'req-out' });
+    });
+    expect(await screen.findByText(/cancelled/)).toBeTruthy();
+  });
+
+  it('block from the friends list inserts the block (server trigger severs) and toasts', async () => {
+    const cloud = friendsCloud();
+    wrap(<FriendsPage />, { auth: makeFakeAuth(sessionFor({ id: ME })), cloud });
+    await screen.findByText('Bob B');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Block' }));
+    expect(await screen.findByText(/Blocking removes the friendship/)).toBeTruthy();
+    const confirmButtons = screen.getAllByRole('button', { name: 'Block' });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() => {
+      const insert = cloud.calls.find((c) => c.table === 'blocks' && c.op === 'insert');
+      expect(insert?.payload).toEqual({ blocker_id: ME, blocked_id: FRIEND });
+    });
+    expect(await screen.findByText('User blocked')).toBeTruthy();
+  });
+
+  function renderFriendProfile(cloud: ReturnType<typeof makeFakeCloud>) {
+    return render(
+      <MemoryRouter initialEntries={[`/friends/${FRIEND}`]}>
+        <UIProvider>
+          <AuthProvider clientOverride={makeFakeAuth(sessionFor({ id: ME })).client} cloudClientOverride={cloud.client}>
+            <CloudProvider clientOverride={cloud.client}>
+              <Routes>
+                <Route path="/friends/:friendId" element={<FriendProfilePage />} />
+                <Route path="/friends" element={<p>Friends list marker</p>} />
+              </Routes>
+            </CloudProvider>
+          </AuthProvider>
+        </UIProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it('friend profile shows public info + total play count for friends', async () => {
+    const cloud = makeFakeCloud({
+      userId: ME,
+      rpc: socialRpc,
+      tables: {
+        profiles: [ME_PROFILE, { ...FRIEND_PROFILE, created_at: '2024-01-15T00:00:00Z' }],
+        friendships: [{ user_id: ME, friend_id: FRIEND, created_at: '2026-01-01T00:00:00Z' }],
+        friend_requests: [],
+        blocks: [],
+        cloud_tracks: [],
+      },
+    });
+    renderFriendProfile(cloud);
+    expect(await screen.findByText('Bob B')).toBeTruthy();
+    expect(screen.getByText('@bob')).toBeTruthy();
+    expect(screen.getByText(/total plays/)).toBeTruthy();
+    expect(screen.getByText(/42/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove friend' })).toBeTruthy();
+    expect(cloud.calls.some((c) => c.table === 'rpc:friend_play_count')).toBe(true);
+  });
+
+  it('friend profile hides play count and offers send-request for non-friends', async () => {
+    const cloud = makeFakeCloud({
+      userId: ME,
+      rpc: socialRpc,
+      tables: {
+        profiles: [ME_PROFILE, FRIEND_PROFILE],
+        friendships: [],
+        friend_requests: [],
+        blocks: [],
+        cloud_tracks: [],
+      },
+    });
+    renderFriendProfile(cloud);
+    expect(await screen.findByText('Bob B')).toBeTruthy();
+    expect(screen.queryByText(/total plays/)).toBeNull();
+    expect(screen.getByRole('button', { name: /send friend request to Bob B/i })).toBeTruthy();
+  });
+
+  it('avatar menu shows pending-request badge and a Requests item', async () => {
+    const cloud = makeFakeCloud({
+      userId: ME,
+      tables: {
+        profiles: [ME_PROFILE],
+        friend_requests: [
+          { id: 'r1', from_id: OTHER, to_id: ME, status: 'pending', created_at: '2026-01-01T00:00:00Z', responded_at: null },
+          { id: 'r2', from_id: DAVE, to_id: ME, status: 'pending', created_at: '2026-01-01T00:00:00Z', responded_at: null },
+          { id: 'r3', from_id: ME, to_id: DAVE, status: 'pending', created_at: '2026-01-01T00:00:00Z', responded_at: null },
+        ],
+        cloud_tracks: [],
+      },
+    });
+    wrap(<AccountControl />, { auth: makeFakeAuth(sessionFor({ id: ME })), cloud });
+    const button = await screen.findByRole('button', { name: /account menu/i });
+    // Badge on the avatar (2 incoming pending; the outgoing one excluded).
+    expect(await screen.findByText('2')).toBeTruthy();
+    fireEvent.click(button);
+    const requestsItem = await screen.findByRole('menuitem', { name: /requests/i });
+    expect(requestsItem.getAttribute('href')).toBe('/friends?tab=requests');
+  });
+
+  it('service layer denies anon: signed-out send rejected, RPC errors surface', async () => {
+    const anonCloud = makeFakeCloud({
+      userId: null,
+      rpc: async () => ({ data: null, error: { message: 'permission denied for function search_users_by_username' } }),
+    });
+    await expect(svcSearchUsers(anonCloud.client, 'dav')).rejects.toThrow(/permission denied/);
+    await expect(svcSendFriendRequest(anonCloud.client, DAVE)).rejects.toThrow(/signed in/);
   });
 });
