@@ -12,15 +12,11 @@ import {
   Settings,
   X,
   Users,
-  CloudUpload,
-  Share2,
-  CircleUserRound,
 } from 'lucide-react';
 import { NavLink, Link } from 'react-router-dom';
 import { cn, formatDurationLong } from '../../lib/utils';
 import { useLibrary } from '../../state/LibraryProvider';
 import { useSettings } from '../../state/SettingsProvider';
-import { useAuthOptional } from '../../state/AuthProvider';
 import { CloudModeBadge } from '../cloud/CloudModeBadge';
 import { useUI } from '../../state/UIProvider';
 
@@ -39,13 +35,6 @@ const COLLECTION_NAV = [
   { to: '/playlists', label: 'Playlists', icon: ListMusic },
   { to: '/liked', label: 'Liked Songs', icon: Heart },
   { to: '/recent', label: 'Recently Played', icon: Clock3 },
-];
-
-const CLOUD_NAV = [
-  { to: '/my-uploads', label: 'My Uploads', icon: CloudUpload, end: false },
-  { to: '/shared-with-me', label: 'Shared With Me', icon: Share2, end: false },
-  { to: '/friends', label: 'Friends', icon: Users, end: false },
-  { to: '/upload', label: 'Upload Songs', icon: CloudUpload, end: false },
 ];
 
 function Brand({ collapsed }: { collapsed: boolean }) {
@@ -119,7 +108,6 @@ function SidebarContent({
   onCloseMobile?: () => void;
 }) {
   const { tracks, playlists, totalDuration } = useLibrary();
-  const auth = useAuthOptional();
   const { update } = useSettings();
   const { openNewPlaylist } = useUI();
 
@@ -155,20 +143,11 @@ function SidebarContent({
           ))}
         </div>
 
-        {auth?.configured && auth.user && (
-          <>
-            <SectionLabel collapsed={collapsed}>Cloud</SectionLabel>
-            <div className="space-y-0.5">
-              {CLOUD_NAV.map((item) => (
-                <NavItem key={item.to} {...item} collapsed={collapsed} onNavigate={onNavigate} />
-              ))}
-              <NavItem to="/profile" label="Profile" icon={CircleUserRound} end={false} collapsed={collapsed} onNavigate={onNavigate} />
-            </div>
-          </>
-        )}
-        {/* Signed-out visitors get no login prompt here: the public cloud
-            library is read-only for them. Owner sign-in lives discreetly
-            in Settings (Owner login, email magic link). */}
+        {/* No login prompt in navigation, by design: the public cloud
+            library is read-only for anonymous visitors (login must never
+            be required to listen). Owner sign-in lives discreetly in
+            Settings (Owner login, email magic link). Cloud uploads happen
+            from the import dialog's destination toggle, not a page. */}
 
         {!collapsed && playlists.length > 0 && (
           <>

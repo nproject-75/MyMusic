@@ -94,14 +94,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const { tracksById: localTracksById, loading, logPlay } = useLibrary();
   const cloud = useCloudOptional();
   const cloudReady = cloud?.ready ?? false;
-  const tracksById = useMemo(() => {
-    if (!cloud || cloud.tracksById.size === 0) return localTracksById;
-    const merged = new Map(localTracksById);
-    for (const [key, track] of cloud.tracksById) {
-      if (!merged.has(key)) merged.set(key, track);
-    }
-    return merged;
-  }, [localTracksById, cloud?.tracksById]);
+  // LibraryProvider's unified map already includes cloud refs (Phase 4);
+  // the player just consumes it.
+  const tracksById = localTracksById;
   const { settings, ready: settingsReady } = useSettings();
   const { toast } = useUI();
 
@@ -117,8 +112,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const currentIdRef = useRef<string | null>(null);
   const shouldPlayRef = useRef(false);
   const loggedRef = useRef<string | null>(null);
-  const listenedRef = useRef(0);
-  const lastTimeRef = useRef(0);
   const loadedIdRef = useRef<string | null>(null);
   const cloudTimerRef = useRef<number | null>(null);
   const cloudRef = useRef(cloud);
@@ -183,19 +176,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* ---------------------------------------------------------------- */
   /* Queue progression                                                */
   /* ---------------------------------------------------------------- */
-  const flushCloudHistoryRef = useRef<(force?: boolean) => void>(() => undefined);
-  flushCloudHistoryRef.current = (force = false) => {
-    const id = currentIdRef.current;
-    if (!id || !isCloudTrackId(id)) return;
-    const uuid = fromCloudTrackId(id);
-    const seconds = listenedRef.current;
-    listenedRef.current = 0;
-    if (!uuid) return;
-    if (seconds >= 30 || force) cloudRef.current?.logCloudPlay(uuid, seconds);
-  };
   const handleEndedRef = useRef<() => void>(() => undefined);
   handleEndedRef.current = () => {
-    flushCloudHistoryRef.current(true);
     const audio = audioRef.current;
     if (sleep.mode === 'end-of-track') {
       audio?.pause();
@@ -256,14 +238,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
     };
     const onPause = () => setIsPlaying(false);
-    const onWaiting = () => setIsBuffering(true);
-    const onCanPlay = () => setIsBuffering(false);
     const onTimeUpdate = () => {
-      const delta = audio.currentTime - lastTimeRef.current;
-      if (delta > 0 && delta < 5) listenedRef.current += delta;
-      lastTimeRef.current = audio.currentTime;
       setCurrentTime(audio.currentTime);
     };
+    const onWaiting = () => setIsBuffering(true);
+    const onCanPlay = () => setIsBuffering(false);
+
     const onLoadedMetadata = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) setDuration(audio.duration);
       if (restoredPositionRef.current > 0) {
@@ -373,8 +353,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setCurrentTime(0);
     setDuration(currentTrack?.duration ?? 0);
     loggedRef.current = null;
-    listenedRef.current = 0;
-    lastTimeRef.current = 0;
 
     const clearCloudTimer = () => {
       if (cloudTimerRef.current !== null) {
@@ -406,7 +384,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return {
         storageBaseUrl: active?.client?.storageBaseUrl ?? null,
         resolveCloudUrl: active ? (uuid) => active.resolvePlaybackUrl(uuid) : undefined,
-        invalidateCloudUrl: active ? (uuid) => active.invalidatePlayback(uuid) : undefined,
         getCachedAudio: active?.client
           ? (track) => getCachedCloudAudio(track, active.client!.storageBaseUrl)
           : undefined,
@@ -477,7 +454,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
       clearCloudTimer();
-      flushCloudHistoryRef.current();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentId, cloudReady]);

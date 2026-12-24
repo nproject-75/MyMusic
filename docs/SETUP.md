@@ -33,8 +33,11 @@ This sets up the hybrid cloud model:
    - a **public-read** Storage bucket `music` with a 50 MiB per-file cap
      and audio-only MIME types; write/delete are owner-role only.
 
-Do not also apply the legacy `20261223*.sql` private-sharing migrations to
-this project — this file is the standalone model for it.
+This is the only migration the public-catalogue model uses — the legacy
+private-sharing migrations (`20261223*.sql`) were removed from this branch
+and are archived on `archive/v2-friends-system` (see
+[docs/v2/salvage-map.md](v2/salvage-map.md)). Do not apply them to the same
+project: they define a conflicting private-bucket model.
 
 ## 3. Make yourself the owner
 

@@ -7,6 +7,18 @@
  * them. The local (IndexedDB) library is never affected by cloud errors.
  */
 
+/**
+ * Extract a Supabase error's message, falling back when it has none.
+ * Kept under this name for the upload services that already import it.
+ */
+export function serviceErrorMessage(error: unknown, fallback: string): string {
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = String((error as { message: unknown }).message ?? '');
+    return message || fallback;
+  }
+  return fallback;
+}
+
 function errorMessageOf(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (error && typeof error === 'object' && 'message' in error) {

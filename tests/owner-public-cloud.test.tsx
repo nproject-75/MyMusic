@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OwnerLogin } from '../src/components/cloud/OwnerLogin';
 import { publicCloudRowToTrack, publicStorageUrl } from '../src/lib/cloud/adapter';
-import { listPublicCloudTracks } from '../src/lib/cloud/sharingService';
+import { listPublicCloudTracks } from '../src/lib/cloud/publicCatalogueService';
 import type { CloudClient, PublicCloudTrackRow } from '../src/lib/cloud/types';
 import { AuthProvider, type AuthSession, type AuthUser } from '../src/state/AuthProvider';
 import { CloudProvider } from '../src/state/CloudProvider';

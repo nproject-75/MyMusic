@@ -37,7 +37,7 @@ VITE_SUPABASE_URL=https://<staging-ref>.supabase.co
 VITE_SUPABASE_ANON_KEY=<staging-anon-key>`}</pre>
             <p className="mt-2 text-xs text-dim">
               Only the public anon key belongs in the app — never the service-role key. Full steps:{' '}
-              <span className="text-ink">docs/v2/staging-checklist.md</span>
+              <span className="text-ink">docs/SETUP.md</span>
             </p>
           </div>
         )}

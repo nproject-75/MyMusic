@@ -1,12 +1,12 @@
 import type { Track } from '../../types';
 import { cloudUuidOf, toCloudTrackRef } from '../trackRef';
-import type { CloudTrackRow, PublicCloudTrackRow } from './types';
+import type { PublicCloudTrackRow } from './types';
 
 /**
  * Cloud tracks enter the existing player/queue machinery through the
  * V1 `Track` shape, with a `cloud:` id prefix so they can never collide
  * with local IndexedDB ids. The player resolves the source by prefix:
- * local ids -> IndexedDB blobs, cloud ids -> signed URLs.
+ * local ids -> IndexedDB blobs, cloud ids -> public Storage URLs.
  *
  * The canonical ref helpers live in lib/trackRef.ts (Phase 4); they are
  * re-exported here under their historical names for existing callers.
@@ -78,35 +78,6 @@ export function publicCloudRowToTrack(row: PublicCloudTrackRow): Track {
     updatedAt: addedAt,
     favorite: false,
     playCount: 0,
-    source: 'cloud',
-  };
-}
-
-export function cloudRowToTrack(
-  row: CloudTrackRow,
-  options: { favorite?: boolean; playCount?: number } = {},
-): Track {
-  const addedAt = Date.parse(row.created_at) || Date.now();
-  return {
-    id: toCloudTrackId(row.id),
-    title: row.title,
-    artist: row.artist,
-    album: row.album,
-    albumArtist: row.album_artist ?? '',
-    year: row.year ?? undefined,
-    genre: row.genre ?? undefined,
-    duration: row.duration_seconds,
-    mimeType: row.mime_type,
-    fileName: row.file_name,
-    fileSize: row.file_size_bytes,
-    fingerprint: row.fingerprint ?? '',
-    accent: row.accent ?? undefined,
-    accentAlt: row.accent_alt ?? undefined,
-    lyrics: row.lyrics ?? undefined,
-    favorite: options.favorite ?? false,
-    playCount: options.playCount ?? 0,
-    addedAt,
-    updatedAt: addedAt,
     source: 'cloud',
   };
 }

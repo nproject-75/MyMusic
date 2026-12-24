@@ -9,26 +9,24 @@ import {
   type ReactNode,
 } from 'react';
 import { getCloudClient } from '../lib/cloud/client';
-import { cloudRowToTrack, fromCloudTrackId, publicCloudRowToTrack, publicStorageUrl, toCloudTrackId } from '../lib/cloud/adapter';
-import { SignedUrlCache } from '../lib/cloud/signedUrlCache';
-import { getPlaybackUrl } from '../lib/cloud/streamingService';
+import { publicStorageUrl } from '../lib/cloud/adapter';
 import { humanizeSupabaseError } from '../lib/cloud/errors';
+import { listPublicCloudTracks } from '../lib/cloud/publicCatalogueService';
 import { deletePublicCloudTrack } from '../lib/cloud/publicUploadService';
-import {
-  listMyFavoriteTrackIds,
-  listMyTracks,
-  listPublicCloudTracks,
-  listSharedWithMe,
-  logCloudPlay as logPlayRequest,
-  setCloudFavorite,
-} from '../lib/cloud/sharingService';
-import type { CloudClient, CloudTrackRow, PublicCloudTrackRow, SharedTrackRow } from '../lib/cloud/types';
-import type { Track } from '../types';
+import type { CloudClient, PublicCloudTrackRow } from '../lib/cloud/types';
 import { useAuthOptional, type AuthSession } from './AuthProvider';
 
 /** Fetch state of the owner-public catalogue (drives skeletons + offline banner). */
 export type PublicCloudStatus = 'idle' | 'loading' | 'ready' | 'error';
 
+/**
+ * Architecture B cloud state: the owner-public catalogue, readable by
+ * anonymous visitors and writable only by the owner. There are no
+ * per-user cloud libraries here — likes/playlists for cloud songs are
+ * device-local (LibraryProvider), and local imports never leave the
+ * device. Friend accounts (architecture A) may be added later without
+ * changing this contract's anonymous-read behaviour.
+ */
 export interface CloudContextValue {
   /** True once a session lookup has settled (signed-out counts as ready). */
   ready: boolean;
@@ -54,23 +52,18 @@ export interface CloudContextValue {
   publicStatus: PublicCloudStatus;
   /** Human-readable reason the last catalogue fetch failed, or null. */
   publicError: string | null;
-  ownRows: CloudTrackRow[];
-  sharedRows: SharedTrackRow[];
-  /** Adapted V1 tracks (local + cloud merged by the player). */
-  tracksById: Map<string, Track>;
-  favoriteIds: Set<string>;
   /**
-   * Refetch the cloud lists (in-memory rows are kept until fresh data
-   * lands; concurrent calls share one in-flight request). Resolves true
-   * when the public catalogue fetch succeeded, false when cloud is
-   * unreachable — never rejects, so the local library can't be broken
-   * by a cloud outage.
+   * Refetch the public catalogue (in-memory rows are kept until fresh
+   * data lands; concurrent calls share one in-flight request). Resolves
+   * true when the fetch succeeded, false when cloud is unreachable —
+   * never rejects, so the local library can't be broken by a cloud outage.
    */
   refresh: () => Promise<boolean>;
+  /**
+   * Direct public-bucket streaming URL for a catalogue song — no session
+   * or signed URL needed, and the URL does not expire.
+   */
   resolvePlaybackUrl: (cloudTrackUuid: string) => Promise<{ url: string; expiresAt: number }>;
-  invalidatePlayback: (cloudTrackUuid: string) => void;
-  logCloudPlay: (cloudTrackUuid: string, seconds: number) => void;
-  toggleFavorite: (cloudUuid: string) => Promise<void>;
   /** Owner-only: delete a public catalogue row + its storage objects. */
   deletePublicTrack: (row: PublicCloudTrackRow) => Promise<{ removedPaths: string[]; failedPaths: string[] }>;
 }
@@ -89,7 +82,6 @@ export function useCloud(): CloudContextValue {
 
 export function CloudProvider({ children }: { children: ReactNode }) {
   const auth = useAuthOptional();
-  const userId = auth?.user?.id ?? null;
   const clientRef = useRef<CloudClient | null | undefined>(undefined);
   if (clientRef.current === undefined) {
     try {
@@ -113,12 +105,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
   const [publicRows, setPublicRows] = useState<PublicCloudTrackRow[]>([]);
   const [publicStatus, setPublicStatus] = useState<PublicCloudStatus>('idle');
   const [publicError, setPublicError] = useState<string | null>(null);
-  const [ownRows, setOwnRows] = useState<CloudTrackRow[]>([]);
-  const [sharedRows, setSharedRows] = useState<SharedTrackRow[]>([]);
-  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
   const [ready, setReady] = useState(false);
-  const urlCacheRef = useRef(new SignedUrlCache());
-  const rowsByUuidRef = useRef(new Map<string, CloudTrackRow>());
   const publicRowsByUuidRef = useRef(new Map<string, PublicCloudTrackRow>());
 
   const runRefresh = useCallback(async (): Promise<boolean> => {
@@ -126,17 +113,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       setPublicStatus('idle');
       setPublicError(null);
       setPublicRows([]);
-      setOwnRows([]);
-      setSharedRows([]);
-      setFavoriteIds(new Set());
-      rowsByUuidRef.current.clear();
       publicRowsByUuidRef.current.clear();
       setReady(true);
       return true;
     }
-    // Owner-public catalogue: readable by anon visitors (no login prompt),
-    // so it loads whether or not anyone is signed in. A missing table on
-    // older projects must never break the signed-in lists below, and a
+    // Owner-public catalogue: readable by anon visitors (no login
+    // prompt), so it loads whether or not anyone is signed in. A
     // blackholed network must not leave `ready` pending forever.
     setPublicStatus('loading');
     let publicTimer: ReturnType<typeof setTimeout> | undefined;
@@ -170,36 +152,9 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     );
     setPublicRows(publicWithTimeout);
     publicRowsByUuidRef.current = new Map(publicWithTimeout.map((row) => [row.id, row]));
-    if (!userId) {
-      setOwnRows([]);
-      setSharedRows([]);
-      setFavoriteIds(new Set());
-      rowsByUuidRef.current.clear();
-      setReady(true);
-      return publicOk;
-    }
-    try {
-      const [own, shared, favorites] = await Promise.all([
-        listMyTracks(client, userId),
-        listSharedWithMe(client),
-        listMyFavoriteTrackIds(client, userId),
-      ]);
-      setOwnRows(own);
-      setSharedRows(shared);
-      setFavoriteIds(favorites);
-      const map = new Map<string, CloudTrackRow>();
-      for (const row of own) map.set(row.id, row);
-      for (const row of shared) map.set(row.id, row);
-      rowsByUuidRef.current = map;
-    } catch {
-      // Cloud lists failing must never break the local library.
-      setOwnRows([]);
-      setSharedRows([]);
-    } finally {
-      setReady(true);
-    }
+    setReady(true);
     return publicOk;
-  }, [client, userId]);
+  }, [client]);
 
   // Rate-limit friendly: concurrent refreshes (banner retry + manual
   // button + post-upload) share a single in-flight request.
@@ -214,41 +169,13 @@ export function CloudProvider({ children }: { children: ReactNode }) {
   }, [runRefresh]);
 
   useEffect(() => {
-    urlCacheRef.current.clear();
     setReady(false);
     void refresh();
   }, [refresh]);
 
-  const tracksById = useMemo(() => {
-    const map = new Map<string, Track>();
-    for (const row of ownRows) {
-      map.set(row.id, cloudRowToTrack(row, { favorite: favoriteIds.has(row.id) }));
-      map.set(toCloudTrackId(row.id), cloudRowToTrack(row, { favorite: favoriteIds.has(row.id) }));
-    }
-    for (const row of sharedRows) {
-      const track = cloudRowToTrack(row, { favorite: favoriteIds.has(row.id) });
-      map.set(row.id, track);
-      map.set(toCloudTrackId(row.id), track);
-    }
-    // Public catalogue rows join the same player-ready map (read-only for
-    // visitors). Signed-in own/shared rows win on any id collision.
-    for (const row of publicRows) {
-      const track = publicCloudRowToTrack(row);
-      if (!map.has(row.id) && !map.has(track.id)) {
-        map.set(row.id, track);
-        map.set(track.id, track);
-      }
-    }
-    return map;
-  }, [ownRows, sharedRows, favoriteIds, publicRows]);
-
   const resolvePlaybackUrl = useCallback(
     async (cloudTrackUuid: string) => {
       if (!client) throw new Error('Cloud features are not configured.');
-      const row = rowsByUuidRef.current.get(cloudTrackUuid);
-      if (row) {
-        return getPlaybackUrl(client, urlCacheRef.current, cloudTrackUuid, row.storage_path);
-      }
       // Owner-public rows live in the public-read bucket: stream them
       // directly (no signed URL, no session needed for visitors).
       const publicRow = publicRowsByUuidRef.current.get(cloudTrackUuid);
@@ -258,14 +185,10 @@ export function CloudProvider({ children }: { children: ReactNode }) {
           expiresAt: Date.now() + 24 * 60 * 60 * 1000,
         };
       }
-      throw new Error('This song is no longer available to play. It may have been unshared or deleted.');
+      throw new Error('This song is no longer available to play. It may have been deleted from the cloud library.');
     },
     [client],
   );
-
-  const invalidatePlayback = useCallback((cloudTrackUuid: string) => {
-    urlCacheRef.current.invalidate(cloudTrackUuid);
-  }, []);
 
   const deletePublicTrack = useCallback(
     async (row: PublicCloudTrackRow) => {
@@ -279,45 +202,10 @@ export function CloudProvider({ children }: { children: ReactNode }) {
           humanizeSupabaseError(error, { fallback: 'The cloud song could not be deleted. Please try again.' }),
         );
       }
-      invalidatePlayback(row.id);
       await refresh();
       return result;
     },
-    [client, isOwner, invalidatePlayback, refresh],
-  );
-
-  const logCloudPlay = useCallback(
-    (cloudTrackUuid: string, seconds: number) => {
-      if (!client) return;
-      void logPlayRequest(client, cloudTrackUuid, seconds);
-    },
-    [client],
-  );
-
-  const toggleFavorite = useCallback(
-    async (cloudUuid: string) => {
-      if (!client) return;
-      const uuid = fromCloudTrackId(cloudUuid) ?? cloudUuid;
-      const next = !favoriteIds.has(uuid);
-      setFavoriteIds((prev) => {
-        const copy = new Set(prev);
-        if (next) copy.add(uuid);
-        else copy.delete(uuid);
-        return copy;
-      });
-      try {
-        await setCloudFavorite(client, uuid, next);
-      } catch {
-        setFavoriteIds((prev) => {
-          const copy = new Set(prev);
-          if (next) copy.delete(uuid);
-          else copy.add(uuid);
-          return copy;
-        });
-        throw new Error('Favorite could not be saved.');
-      }
-    },
-    [client, favoriteIds],
+    [client, isOwner, refresh],
   );
 
   const value = useMemo<CloudContextValue>(
@@ -330,18 +218,11 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       publicRows,
       publicStatus,
       publicError,
-      ownRows,
-      sharedRows,
-      tracksById,
-      favoriteIds,
       refresh,
       resolvePlaybackUrl,
-      invalidatePlayback,
-      logCloudPlay,
-      toggleFavorite,
       deletePublicTrack,
     }),
-    [ready, isCloudEnabled, session, isOwner, client, publicRows, publicStatus, publicError, ownRows, sharedRows, tracksById, favoriteIds, refresh, resolvePlaybackUrl, invalidatePlayback, logCloudPlay, toggleFavorite, deletePublicTrack],
+    [ready, isCloudEnabled, session, isOwner, client, publicRows, publicStatus, publicError, refresh, resolvePlaybackUrl, deletePublicTrack],
   );
 
   return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>;

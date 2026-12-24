@@ -4,7 +4,7 @@ import { extensionOf, guessMimeType, isProbablyAudio, probeAudioDuration, readTa
 import { formatBytes, uid } from '../utils';
 import type { ImportItem, ImportSummary } from '../../types';
 import { humanizeSupabaseError } from './errors';
-import { serviceErrorMessage } from './friendsService';
+import { serviceErrorMessage } from './errors';
 import { friendlyUploadError, uploadViaXhr } from './uploadService';
 import type { CloudClient, PublicCloudTrackRow } from './types';
 
