@@ -82,4 +82,50 @@ describe('probeSupabaseConnection', () => {
     const result = await probeSupabaseConnection(URL_OK, KEY_OK, fetchFn);
     expect(result.message).not.toContain(KEY_OK);
   });
+
+  it('surfaces the exact HTTP status + status text on server answers', async () => {
+    const fetchFn = vi.fn().mockResolvedValue({ ok: false, status: 401, statusText: 'Unauthorized' } as Response) as unknown as ProbeFetch;
+    const result = await probeSupabaseConnection(URL_OK, KEY_OK, fetchFn);
+    expect(result.status).toBe(401);
+    expect(result.detail).toBe('HTTP 401 Unauthorized');
+    expect(result.message).toContain('HTTP 401');
+  });
+
+  it('surfaces the exact network error (name + message) when unreachable', async () => {
+    const fetchFn = vi.fn().mockRejectedValue(new TypeError('Load failed')) as unknown as ProbeFetch;
+    const result = await probeSupabaseConnection(URL_OK, KEY_OK, fetchFn);
+    expect(result.reason).toBe('unreachable');
+    expect(result.status).toBeNull();
+    expect(result.detail).toContain('TypeError: Load failed');
+    expect(result.message).toContain('TypeError: Load failed');
+    expect(result.detail).not.toContain(KEY_OK);
+  });
+
+  it('surfaces the exact error on the CORS path too', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(fakeResponse(0)) as unknown as ProbeFetch;
+    const result = await probeSupabaseConnection(URL_OK, KEY_OK, fetchFn);
+    expect(result.reason).toBe('cors');
+    expect(result.status).toBeNull();
+    expect(result.detail).toContain('TypeError: Failed to fetch');
+    expect(result.message).toContain('TypeError: Failed to fetch');
+  });
+
+  it('reports HTTP 200 in status/detail on PASS', async () => {
+    const fetchFn = vi.fn().mockResolvedValue({ ok: true, status: 200, statusText: 'OK' } as Response) as unknown as ProbeFetch;
+    const result = await probeSupabaseConnection(URL_OK, KEY_OK, fetchFn);
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe(200);
+    expect(result.detail).toBe('HTTP 200 OK');
+  });
+
+  it('redacts the key if it ever appears inside a thrown error message', async () => {
+    const fetchFn = vi.fn().mockRejectedValue(new TypeError(`fetch failed for key ${KEY_OK}`)) as unknown as ProbeFetch;
+    const result = await probeSupabaseConnection(URL_OK, KEY_OK, fetchFn);
+    expect(result.detail).not.toContain(KEY_OK);
+    expect(result.message).not.toContain(KEY_OK);
+    expect(result.detail).toContain('[redacted]');
+  });
 });

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { checkAnonKey } from '../../lib/cloud/anonKeyGuard';
 import { probeSupabaseConnection, type ConnectionProbeResult } from '../../lib/cloud/testConnection';
-import { clearLocalConfig, hasLocalConfig, readLocalConfig, saveLocalConfig } from '../../lib/runtimeConfig';
+import { clearLocalConfig, getSupabaseConfig, hasLocalConfig, readLocalConfig, saveLocalConfig } from '../../lib/runtimeConfig';
 import { useUI } from '../../state/UIProvider';
 
 const inputClass =
@@ -17,11 +17,21 @@ const inputClass =
  */
 export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
   const { toast } = useUI();
+  // Prefill from the resolved config (device-saved > baked-in build) so
+  // Settings shows the project this build actually uses instead of an
+  // empty form with placeholder text. The anon key is the public
+  // publishable key (already shipped in the bundle); the field is masked.
+  const [initialConfig] = useState(() => getSupabaseConfig());
   const [url, setUrl] = useState(() => {
     const local = readLocalConfig();
-    return typeof local?.supabaseUrl === 'string' ? local.supabaseUrl : '';
+    const localUrl = typeof local?.supabaseUrl === 'string' ? local.supabaseUrl.trim() : '';
+    return localUrl || initialConfig.url || '';
   });
-  const [anonKey, setAnonKey] = useState('');
+  const [anonKey, setAnonKey] = useState(() => {
+    const local = readLocalConfig();
+    const localKey = typeof local?.supabaseAnonKey === 'string' ? local.supabaseAnonKey.trim() : '';
+    return localKey || initialConfig.anonKey || '';
+  });
   const [saved, setSaved] = useState(() => hasLocalConfig());
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
@@ -35,7 +45,7 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
     const cleanUrl = url.trim().replace(/\/$/, '');
     const cleanKey = anonKey.trim();
     if (!/^https?:\/\/.+\..+/.test(cleanUrl)) {
-      setError('Enter a valid project URL, e.g. https://<staging-ref>.supabase.co');
+      setError('Enter a valid project URL, e.g. https://<project-ref>.supabase.co');
       return;
     }
     const verdict = checkAnonKey(cleanKey);
@@ -67,6 +77,8 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
         ok: false,
         reason: 'invalid-url',
         message: 'Enter a valid project URL first, e.g. https://<project-ref>.supabase.co',
+        status: null,
+        detail: 'Local URL check failed (no network call made)',
       });
       return;
     }
@@ -75,6 +87,8 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
         ok: false,
         reason: 'invalid-key-format',
         message: 'Enter the anon key above to test it. The test never stores or logs the key.',
+        status: null,
+        detail: 'No key entered (no network call made)',
       });
       return;
     }
@@ -105,12 +119,18 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
         <input
           id="supabase-url"
           className={inputClass}
-          placeholder="https://<staging-ref>.supabase.co"
+          placeholder="https://<project-ref>.supabase.co"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           autoComplete="off"
           inputMode="url"
         />
+        {initialConfig.source === 'build' && initialConfig.url && (
+          <p className="mt-1.5 text-xs text-dim">
+            This build already has a Supabase project baked in — the fields are
+            prefilled from it. Saving here overrides the config on this device only.
+          </p>
+        )}
       </div>
       <div>
         <label className="text-xs font-medium text-dim" htmlFor="supabase-anon-key">Anon key (public)</label>
@@ -118,7 +138,7 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
           id="supabase-anon-key"
           className={inputClass}
           type="password"
-          placeholder={saved ? 'Saved on this device — enter a new key to replace it' : 'eyJ… (anon public key)'}
+          placeholder={saved ? 'Saved on this device — enter a new key to replace it' : 'sb_publishable_… / eyJ… (anon public key)'}
           value={anonKey}
           onChange={(e) => setAnonKey(e.target.value)}
           autoComplete="off"
@@ -141,6 +161,11 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
           }
         >
           {testResult.ok ? 'PASS — ' : 'FAIL — '}{testResult.message}
+          {testResult.detail && (
+            <span className="mt-1 block text-xs opacity-80">
+              Exact: {testResult.detail}
+            </span>
+          )}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
