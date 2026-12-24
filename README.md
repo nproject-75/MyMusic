@@ -20,10 +20,10 @@ Real captures of the app running with a mixed library — public cloud tracks an
 | All Songs — unified cloud + device library, source filter chips | Now Playing overlay with live visualizer |
 | --- | --- |
 | ![All Songs with All, Cloud and On this device filter chips and per-row source badges](docs/screenshots/songs.webp) | ![Now Playing overlay with animated visualizer bars and the Up next queue](docs/screenshots/now-playing.webp) |
-| Mobile (390px) with mini player | Albums grid |
-| ![Mobile All Songs layout with filter chips and the mini player bar](docs/screenshots/mobile.webp) | ![Albums grid with cloud and device source badges on the cards](docs/screenshots/albums.webp) |
-| Home in light theme | All Songs in light theme |
-| ![Home screen in the light theme](docs/screenshots/home-light.webp) | ![All Songs list in the light theme with source badges](docs/screenshots/songs-light.webp) |
+| Settings — Cloud V2 Mode, owner login & connection test | Mobile (390px) with mini player |
+| ![Settings showing the Cloud V2 Mode badge, the Supabase project form with a passing Test connection result, and the owner magic-link login](docs/screenshots/settings.webp) | ![Mobile All Songs layout with filter chips and the mini player bar](docs/screenshots/mobile.webp) |
+| Albums grid | Home in light theme |
+| ![Albums grid with cloud and device source badges on the cards](docs/screenshots/albums.webp) | ![Home screen in the light theme](docs/screenshots/home-light.webp) |
 
 ## How it works (hybrid architecture)
 
