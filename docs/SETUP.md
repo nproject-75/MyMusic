@@ -6,6 +6,11 @@ This sets up the hybrid cloud model:
   and are the only account allowed to write.
 - **Visitors need no account.** They can read/stream the public catalogue.
 - A visitor's own imported songs always stay in that device's IndexedDB.
+- **Optional friend accounts:** visitors may also sign up (email + password)
+  to sync their own likes/playlists/history across devices and use the
+  social layer (usernames, friend requests, profiles). Friend data lives in
+  own-rows tables under RLS — the public catalogue model is unchanged, and
+  signing up is never required to listen.
 - With no Supabase config at all, the app is fully local/offline (V1).
 
 > Security model in one line: the anon key is public by design and Row
@@ -22,22 +27,37 @@ This sets up the hybrid cloud model:
 
 ## 2. Run the schema (SQL editor)
 
-1. Open **SQL Editor → New query**.
-2. Paste the whole of [`supabase/migrations/0001_init.sql`](../supabase/migrations/0001_init.sql)
-   and click **Run**. It is safe to re-run.
-3. The script creates:
+Apply the three migrations **in order** — each is safe to re-run:
+
+1. Open **SQL Editor → New query**, paste
+   [`supabase/migrations/0001_init.sql`](../supabase/migrations/0001_init.sql),
+   click **Run**. It creates:
    - table `public.cloud_tracks`
      (`id, title, artist, album, year, genre, duration, fingerprint,
      file_size, storage_path, artwork_path, created_at`),
    - public-read RLS on it (writes need `app_metadata.role = 'owner'`),
    - a **public-read** Storage bucket `music` with a 50 MiB per-file cap
      and audio-only MIME types; write/delete are owner-role only.
+2. Run [`supabase/migrations/0002_friend_accounts.sql`](../supabase/migrations/0002_friend_accounts.sql).
+   It adds the friend-account layer **without touching 0001's model**:
+   - `profiles` (id = auth user, unique username, display name, avatar
+     path, created_at) fed by a trigger on new sign-ups,
+   - own-rows tables `user_favorites`, `user_playlists` (with tombstones),
+     `listening_history`, plus `friendships`, `friend_requests`, `blocks`,
+   - the `respond_request` RPC and a self-only `delete_my_account()`,
+   - a **private** `avatars` storage bucket whose policies pin every
+     object to its owner's `<uid>/…` prefix.
+   Anon has no grants or policies on any of these tables.
+3. Run [`supabase/migrations/0003_friend_social.sql`](../supabase/migrations/0003_friend_social.sql)
+   for the social layer: `search_users_by_username` (min. 2 characters,
+   reports the relationship state to the caller), `cancel_friend_request`
+   (sender-only), and `friend_play_count` (friends-only total). All three
+   revoke EXECUTE from anon/public and grant it to authenticated only.
 
-This is the only migration the public-catalogue model uses — the legacy
-private-sharing migrations (`20261223*.sql`) were removed from this branch
-and are archived on `archive/v2-friends-system` (see
-[docs/v2/salvage-map.md](v2/salvage-map.md)). Do not apply them to the same
-project: they define a conflicting private-bucket model.
+Do not apply the legacy private-sharing migrations (`20261223*.sql`) to the
+same project: they were removed from this branch, are archived on
+`archive/v2-friends-system` (see [docs/v2/salvage-map.md](v2/salvage-map.md)),
+and define a conflicting private-bucket model.
 
 ## 3. Make yourself the owner
 
@@ -119,6 +139,9 @@ capacitor://localhost/**
   put songs here that you are happy for anyone with the link to stream.
   Object paths are unguessable UUIDs, but they are listed on purpose via
   the public catalogue — do not store private songs in this bucket.
+- Friend smoke check: sign up at `/signup` with a username, like a cloud
+  song, then sign in from a second browser profile — the like should
+  appear (sync). Full manual script: [docs/STAGING.md](STAGING.md).
 
 ## 7. Environment variables
 
@@ -193,3 +216,10 @@ bucket).
 - **Uploads denied** — expected for non-owners by design (RLS). For the
   owner, confirm `app_metadata.role = 'owner'` on the auth user and that
   the session is fresh.
+- **Friend sign-up / password reset emails never arrive, or land on a
+  blank page** — check **Authentication → Providers → Email** (confirmations
+  on/off as intended) and that your origin is in the redirect URLs (§5);
+  reset links must land on `/update-password`.
+- **Signed in but likes don't sync** — sync is pausable per device:
+  Settings → Account, or the avatar menu footer. Also confirm the project
+  isn't paused (§7) and that 0002 was applied (friends tables exist).

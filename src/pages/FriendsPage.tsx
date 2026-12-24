@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Ban, Search, UserCheck, UserPlus } from 'lucide-react';
 import { AvatarImage } from '../components/cloud/AvatarImage';
+import { humanizeSupabaseError } from '../lib/cloud/errors';
 import { PageHeader } from '../components/layout/PageHeader';
 import { EmptyState } from '../components/ui/EmptyState';
 import {
@@ -70,7 +71,7 @@ export default function FriendsPage() {
       setSent(s);
       setBlocked(b);
     } catch (error) {
-      toast({ variant: 'error', title: 'Friends could not be loaded', description: String(error) });
+      toast({ variant: 'error', title: 'Friends could not be loaded', description: humanizeSupabaseError(error) });
     }
   }, [client, userId, toast]);
 
@@ -90,7 +91,7 @@ export default function FriendsPage() {
     debounceRef.current = window.setTimeout(() => {
       void searchUsers(client, q)
         .then(setResults)
-        .catch((error) => toast({ variant: 'error', title: 'Search failed', description: String(error) }))
+        .catch((error) => toast({ variant: 'error', title: 'Search failed', description: humanizeSupabaseError(error) }))
         .finally(() => setSearching(false));
     }, 300);
     return () => {
@@ -125,7 +126,7 @@ export default function FriendsPage() {
         await load();
       } catch (error) {
         rollback?.();
-        toast({ variant: 'error', title: 'Something went wrong', description: String(error) });
+        toast({ variant: 'error', title: 'Something went wrong', description: humanizeSupabaseError(error) });
         await load();
       }
     },

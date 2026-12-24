@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { CloudNotConfigured } from '../components/cloud/AuthGuards';
+import { humanizeSupabaseError } from '../lib/cloud/errors';
 import { PageHeader } from '../components/layout/PageHeader';
 import { useAuth } from '../state/AuthProvider';
 
@@ -26,7 +27,7 @@ export default function ForgotPasswordPage() {
       await auth.resetPassword(email.trim());
       setSent(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send the reset email.');
+      setError(humanizeSupabaseError(err, { fallback: 'Could not send the reset email. Please try again.' }));
     } finally {
       setBusy(false);
     }

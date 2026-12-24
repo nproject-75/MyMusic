@@ -7,6 +7,31 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Friend accounts (optional, `0002_friend_accounts.sql`)** — email +
+  password sign-up with username profiles, own-rows sync tables
+  (favorites/playlists with tombstones, listening history), friendships,
+  friend requests, blocks, a private `avatars` bucket, and self-only
+  `delete_my_account()`. Owner detection stays fail-closed on
+  `app_metadata.role = 'owner'` (magic link from Settings); anonymous
+  visitors keep the exact same experience as before — login is never a
+  wall.
+- **Offline-first sync (Dexie-first, blobs never leave the device)** —
+  likes/playlists/history merge across a friend's devices via canonical
+  TrackRefs (`cloud:<uuid>` / `local:<fingerprint>`), 90-day tombstone GC,
+  debounced push, focus/5-minute pull, per-device pause, and a first-login
+  merge toast. Imported files always stay in device IndexedDB.
+- **Friends as a social layer (`0003_friend_social.sql`)** — debounced
+  username search RPC (2-char minimum enforced server-side), send/cancel/
+  accept/decline requests with optimistic UI and rollback, block/unblock,
+  public friend profiles at `/friends/:id` showing a friends-only total
+  play count, and an incoming-requests badge on the avatar menu. The cloud
+  library remains public — no private sharing.
+- **Release hardening** — section-level `ErrorBoundary`s around the
+  account/sync UI (a crashing section never white-screens the shell),
+  humanized Supabase errors across every auth/social surface, and static
+  security-invariant tests asserting anon isolation across 0002/0003,
+  private avatars, RPC execute revocations, and anon-key-only client
+  config (behavioural RLS proofs remain in the PostgreSQL suite).
 - Release-ready repository: rewritten README (hybrid architecture diagram,
   owner-vs-friend feature table, screenshot placeholders, Live Demo badge),
   step-by-step `docs/SETUP.md` incl. Vercel/Netlify deployment, `.env.example`,

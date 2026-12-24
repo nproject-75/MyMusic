@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { CloudNotConfigured } from '../components/cloud/AuthGuards';
+import { humanizeSupabaseError } from '../lib/cloud/errors';
 import { PageHeader } from '../components/layout/PageHeader';
 import { useAuth } from '../state/AuthProvider';
 
@@ -29,7 +30,7 @@ export default function LoginPage() {
       await auth.signIn(email.trim(), password);
       navigate(from, { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed.');
+      setError(humanizeSupabaseError(err, { fallback: 'Sign-in failed. Please check your email and password.' }));
     } finally {
       setBusy(false);
     }

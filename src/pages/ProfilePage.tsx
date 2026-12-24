@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LogOut } from 'lucide-react';
 import { AvatarImage } from '../components/cloud/AvatarImage';
+import { humanizeSupabaseError } from '../lib/cloud/errors';
 import { PageHeader } from '../components/layout/PageHeader';
 import { updateMyProfile, uploadAvatar, MAX_AVATAR_BYTES } from '../lib/cloud/profileService';
 import { validateUsername } from '../lib/cloud/username';
@@ -54,7 +55,7 @@ export default function ProfilePage() {
       await auth.refreshProfile();
       toast({ title: 'Profile saved' });
     } catch (error) {
-      toast({ variant: 'error', title: 'Could not save profile', description: String(error) });
+      toast({ variant: 'error', title: 'Could not save profile', description: humanizeSupabaseError(error, { fallback: 'Please try again.' }) });
     } finally {
       setSaving(false);
     }
@@ -72,7 +73,7 @@ export default function ProfilePage() {
       await auth.refreshProfile();
       toast({ title: 'Avatar updated' });
     } catch (error) {
-      toast({ variant: 'error', title: 'Avatar upload failed', description: String(error) });
+      toast({ variant: 'error', title: 'Avatar upload failed', description: humanizeSupabaseError(error, { fallback: 'Please try again.' }) });
     }
   };
 
@@ -84,7 +85,7 @@ export default function ProfilePage() {
       toast({ title: 'Account deleted' });
       navigate('/', { replace: true });
     } catch (error) {
-      toast({ variant: 'error', title: 'Account could not be deleted', description: String(error) });
+      toast({ variant: 'error', title: 'Account could not be deleted', description: humanizeSupabaseError(error, { fallback: 'Please try again.' }) });
     } finally {
       setDeleting(false);
     }

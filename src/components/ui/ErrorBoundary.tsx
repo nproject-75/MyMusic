@@ -15,6 +15,12 @@ interface Props {
   resetKey?: string;
   /** Extra classes on the compact fallback card (e.g. fixed positioning for overlays). */
   className?: string;
+  /**
+   * Custom fallback rendered instead of the built-in card when provided
+   * (pass null for "render nothing" — e.g. a crashing account chip inside
+   * the TopBar must never blank the header).
+   */
+  fallback?: ReactNode;
 }
 
 interface State {
@@ -51,6 +57,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (!this.state.error) return this.props.children;
+    if (this.props.fallback !== undefined) return this.props.fallback;
 
     const title = this.props.title ?? 'Something went wrong';
     const description =

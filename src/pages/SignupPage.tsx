@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { CloudNotConfigured } from '../components/cloud/AuthGuards';
+import { humanizeSupabaseError } from '../lib/cloud/errors';
 import { PageHeader } from '../components/layout/PageHeader';
 import { validateUsername } from '../lib/cloud/username';
 import { MIN_PASSWORD_LENGTH, useAuth } from '../state/AuthProvider';
@@ -46,7 +47,7 @@ export default function SignupPage() {
       // With an immediate session, AuthProvider state updates and the
       // Navigate guard above takes the user home.
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-up failed.');
+      setError(humanizeSupabaseError(err, { fallback: 'Sign-up failed. Please try again.' }));
     } finally {
       setBusy(false);
     }

@@ -19,6 +19,7 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState } from 'react';
 import { PageHeader } from '../components/layout/PageHeader';
+import { ErrorBoundary } from '../components/ui/ErrorBoundary';
 import { AccountSyncSection } from '../components/cloud/AccountSyncSection';
 import { CloudModeBadge } from '../components/cloud/CloudModeBadge';
 import { OwnerLogin } from '../components/cloud/OwnerLogin';
@@ -221,7 +222,9 @@ export default function SettingsPage() {
       </section>
 
       <section className="mt-6 rounded-3xl bg-surface p-4 shadow-glass" aria-label="Owner login">
-        <OwnerLogin />
+        <ErrorBoundary compact title="Owner login unavailable" description="The owner sign-in section hit an unexpected error. Your settings and local library are unaffected — reload the page or try again later.">
+          <OwnerLogin />
+        </ErrorBoundary>
       </section>
 
       <Section
@@ -229,7 +232,9 @@ export default function SettingsPage() {
         description="Optional account: sync likes & playlists across devices and connect with friends. Listening and your local library never need sign-in."
         icon={<User size={16} />}
       >
-        <AccountSyncSection />
+        <ErrorBoundary compact title="Account & sync unavailable" description="The account section hit an unexpected error. You are still signed in as before; reload the page to retry.">
+          <AccountSyncSection />
+        </ErrorBoundary>
       </Section>
 
       <Section title="Appearance" description="Choose how MyMusic looks. Dark is the default for late-night listening." icon={<Moon size={16} />}>

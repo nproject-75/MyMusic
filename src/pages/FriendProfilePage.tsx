@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Ban, Play, UserCheck, UserPlus, UserX } from 'lucide-react';
 import { AvatarImage } from '../components/cloud/AvatarImage';
+import { humanizeSupabaseError } from '../lib/cloud/errors';
 import { EmptyState } from '../components/ui/EmptyState';
 import {
   blockUser,
@@ -97,7 +98,7 @@ export default function FriendProfilePage() {
         setPlayCount(null);
       }
     } catch (error) {
-      toast({ variant: 'error', title: 'Profile could not be loaded', description: String(error) });
+      toast({ variant: 'error', title: 'Profile could not be loaded', description: humanizeSupabaseError(error) });
     } finally {
       setLoading(false);
     }
@@ -120,7 +121,7 @@ export default function FriendProfilePage() {
       if (after) after();
       else await load();
     } catch (error) {
-      toast({ variant: 'error', title: 'Something went wrong', description: String(error) });
+      toast({ variant: 'error', title: 'Something went wrong', description: humanizeSupabaseError(error) });
     } finally {
       setBusy(false);
     }

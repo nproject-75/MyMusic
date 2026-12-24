@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CloudNotConfigured } from '../components/cloud/AuthGuards';
+import { humanizeSupabaseError } from '../lib/cloud/errors';
 import { PageHeader } from '../components/layout/PageHeader';
 import { MIN_PASSWORD_LENGTH, useAuth } from '../state/AuthProvider';
 
@@ -39,7 +40,7 @@ export default function UpdatePasswordPage() {
       await auth.signOut();
       navigate('/login', { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update your password.');
+      setError(humanizeSupabaseError(err, { fallback: 'Could not update your password. Please try again.' }));
     } finally {
       setBusy(false);
     }

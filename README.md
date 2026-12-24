@@ -64,28 +64,39 @@ play with no network; uncached ones are dimmed while offline.
 `local:<dexieId>` for files stored on the device, `cloud:<uuid>` for catalogue
 entries. The All Songs page merges both, deduping by content fingerprint: if
 you also have an uploaded song locally, it plays from your own copy and works
-offline. Likes, playlists and play history for cloud songs live on each
-device (IndexedDB) — friends never write to the owner's project.
+offline. Likes, playlists and play history start on each device
+(IndexedDB); visitors keep them there, while signed-in friend accounts can
+optionally sync them to their own private rows — friends never write to the
+owner's catalogue or to each other's data.
 
 **Security model in one line:** the Supabase *anon* key is public by design;
 Row Level Security is the boundary. Anon can read the catalogue and stream,
-but every write (table rows and storage objects) requires a JWT carrying
-`app_metadata.role = 'owner'`, which only the project owner can grant from
-the Dashboard. No service-role key ever ships in client code. See
+but every catalogue write (table rows and storage objects) requires a JWT
+carrying `app_metadata.role = 'owner'`, which only the project owner can
+grant from the Dashboard. Friend-account data (profiles, likes, playlists,
+history, friendships) is own-rows-only under RLS, avatars live in a private
+bucket, and account deletion is self-service only. No service-role key ever
+ships in client code. See
 [docs/SETUP.md](docs/SETUP.md).
 
-## Owner vs friend
+## Who can do what
 
-| Capability | Owner (signed in) | Friend / visitor (signed out) |
-| --- | --- | --- |
-| Import songs to **this device** (IndexedDB) | ✅ | ✅ (private to their browser) |
-| Play local songs offline | ✅ | ✅ |
-| Browse / stream the shared cloud catalogue | ✅ | ✅ (no account or prompt) |
-| Like cloud songs, build playlists, queue them | ✅ | ✅ (stored on their device only) |
-| Download cloud songs for offline listening | ✅ | ✅ (per-device cache, Settings cap) |
-| Upload songs to the shared cloud catalogue | ✅ | ❌ (hidden in UI, rejected by RLS) |
-| Delete cloud songs for everyone | ✅ | ❌ (hidden in UI, rejected by RLS) |
-| Owner sign-in (email magic link, in Settings) | ✅ | — deliberately absent from the main UI |
+Three modes, one app — **login is never required to listen**:
+
+| Capability | Visitor (signed out) | Friend account (signed in) | Owner (signed in) |
+| --- | --- | --- | --- |
+| Browse / stream the shared cloud catalogue | ✅ no account or prompt | ✅ | ✅ |
+| Import songs to **this device** (IndexedDB) | ✅ private to their browser | ✅ private to their browser | ✅ |
+| Play local songs offline | ✅ | ✅ | ✅ |
+| Like cloud songs, build playlists, queue them | ✅ on this device only | ✅ **syncs across their devices** (optional, can be paused) | ✅ syncs like a friend |
+| Download cloud songs for offline listening | ✅ per-device cache, Settings cap | ✅ | ✅ |
+| Find friends, send/cancel requests, see a friend's total play count | ❌ (hidden) | ✅ | ✅ |
+| Upload songs to the shared cloud catalogue | ❌ hidden in UI, rejected by RLS | ❌ hidden in UI, rejected by RLS | ✅ |
+| Delete cloud songs for everyone | ❌ | ❌ | ✅ |
+| Delete own account (cascades all friend data) | — | ✅ self-service | ✅ self-service |
+
+The cloud library stays **public** either way — friendship adds social
+signals (profiles, requests, play counts), never private sharing.
 
 ## Highlights
 
@@ -151,10 +162,14 @@ src/
   lib/
     cloud/      Supabase client, catalogue/upload services, error mapping
     playbackResolver.ts · offlineCache.ts · cacheLimits.ts · trackRef.ts
-    db.ts       Dexie schema (v3) + settings store
+    db.ts       Dexie schema (v4: sync journals) + settings store
   pages/        Home, Songs, Albums, Artists, Playlists, Settings, …
   state/        Settings, UI, Auth, Cloud, Library, Player providers
 supabase/migrations/   0001_init.sql = owner-public catalogue + bucket + RLS
+                       0002_friend_accounts.sql = profiles, own-rows sync
+                       tables, friendships, private avatars bucket
+                       0003_friend_social.sql = username search, cancel
+                       request, friend play-count RPCs
 tests/                 vitest unit/UI suites (Supabase mocked) +
                        tests/database/ local-PostgreSQL RLS proofs
 docs/SETUP.md          step-by-step cloud + deploy guide
@@ -164,6 +179,8 @@ docs/SETUP.md          step-by-step cloud + deploy guide
 
 - **[docs/SETUP.md](docs/SETUP.md)** — Supabase setup (project, SQL, owner
   role, env vars) and Vercel/Netlify deployment.
+- **[docs/STAGING.md](docs/STAGING.md)** — manual staging-test script
+  (visitor / friend / owner / account-deletion scenarios V1–A1).
 - [CONTRIBUTING.md](CONTRIBUTING.md) — dev workflow, test conventions, PR guide.
 - [CHANGELOG.md](CHANGELOG.md) — release history.
 
