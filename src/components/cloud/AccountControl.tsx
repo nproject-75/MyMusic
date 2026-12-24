@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LogOut, UserRound, Users } from 'lucide-react';
 import { useAuthOptional } from '../../state/AuthProvider';
+import { useSyncOptional } from '../../state/SyncProvider';
+import { formatRelativeTime } from '../../lib/utils';
 import { AvatarImage } from './AvatarImage';
 
 /**
@@ -15,6 +17,7 @@ import { AvatarImage } from './AvatarImage';
  */
 export function AccountControl() {
   const auth = useAuthOptional();
+  const sync = useSyncOptional();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -113,10 +116,46 @@ export function AccountControl() {
           </button>
           <div className="mt-2 border-t border-line/60 px-3 pb-1.5 pt-2.5" aria-label="Sync status">
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-faint">Sync status</p>
-            <p className="mt-0.5 text-xs leading-relaxed text-dim">
-              Signed in on this device{profile?.username ? ` as @${profile.username}` : ''}. Your likes,
-              playlists and friends travel with your account.
-            </p>
+            {sync ? (
+              <>
+                <p className="mt-0.5 text-xs leading-relaxed text-dim">
+                  {sync.isOffline
+                    ? 'Offline — will sync when you reconnect.'
+                    : sync.syncing
+                      ? 'Syncing…'
+                      : sync.lastSyncedAt
+                        ? `Last synced ${formatRelativeTime(sync.lastSyncedAt)}`
+                        : 'Not synced yet on this device'}
+                  {sync.pendingCount > 0 ? ` · ${sync.pendingCount} pending` : ''}
+                </p>
+                <div className="mt-2 flex gap-1.5">
+                  <button
+                    type="button"
+                    disabled={sync.syncing}
+                    onClick={() => {
+                      setOpen(false);
+                      void sync.syncNow();
+                    }}
+                    className="rounded-full bg-surface px-3 py-1 text-xs font-medium text-ink shadow-glass disabled:opacity-50"
+                  >
+                    {sync.syncing ? 'Syncing…' : 'Sync now'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={sync.paused}
+                    onClick={() => sync.setPaused(!sync.paused)}
+                    className="rounded-full bg-surface px-3 py-1 text-xs font-medium text-dim shadow-glass"
+                  >
+                    {sync.paused ? 'Resume sync' : 'Pause sync'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="mt-0.5 text-xs leading-relaxed text-dim">
+                Signed in on this device{profile?.username ? ` as @${profile.username}` : ''}. Your likes,
+                playlists and friends travel with your account.
+              </p>
+            )}
           </div>
         </div>
       )}

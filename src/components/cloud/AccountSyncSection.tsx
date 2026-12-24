@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom';
 import { LogOut } from 'lucide-react';
 import { useAuth } from '../../state/AuthProvider';
+import { useSyncOptional } from '../../state/SyncProvider';
+import { formatRelativeTime } from '../../lib/utils';
 import { AvatarImage } from './AvatarImage';
 
 /**
@@ -13,6 +15,7 @@ import { AvatarImage } from './AvatarImage';
  */
 export function AccountSyncSection() {
   const auth = useAuth();
+  const sync = useSyncOptional();
 
   if (!auth.configured) {
     return (
@@ -75,8 +78,42 @@ export function AccountSyncSection() {
       </div>
       <p className="mt-2 text-[11.5px] leading-relaxed text-dim">
         Sync status: your account is active here, so your likes, playlists
-        and friends stay with you across devices.
+        and friends stay with your account.
       </p>
+      {sync && (
+        <div className="mt-3 rounded-2xl border border-line bg-bg-elev/40 p-3" aria-label="Sync details">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-faint">Likes, playlists & history sync</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-dim">
+            {sync.isOffline
+              ? 'Offline — will sync when you reconnect.'
+              : sync.syncing
+                ? 'Syncing…'
+                : sync.lastSyncedAt
+                  ? `Last synced ${formatRelativeTime(sync.lastSyncedAt)}`
+                  : 'Not synced yet on this device — sign-in sync has not run.'}
+            {sync.pendingCount > 0 ? ` ${sync.pendingCount} change${sync.pendingCount === 1 ? '' : 's'} waiting to sync.` : ''}
+            {sync.paused ? ' Sync is paused on this device.' : ''}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              disabled={sync.syncing}
+              onClick={() => void sync.syncNow()}
+              className="rounded-full bg-surface px-3 py-1 text-xs font-medium text-ink shadow-glass disabled:opacity-50"
+            >
+              {sync.syncing ? 'Syncing…' : 'Sync now'}
+            </button>
+            <button
+              type="button"
+              aria-pressed={sync.paused}
+              onClick={() => sync.setPaused(!sync.paused)}
+              className="rounded-full bg-surface px-3 py-1 text-xs font-medium text-dim shadow-glass"
+            >
+              {sync.paused ? 'Resume sync' : 'Pause sync'}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Link
           to="/profile"

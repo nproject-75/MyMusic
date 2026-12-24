@@ -6,6 +6,7 @@ import { AuthProvider } from './state/AuthProvider';
 import { CloudProvider } from './state/CloudProvider';
 import { PlayerProvider } from './state/PlayerProvider';
 import { SettingsProvider } from './state/SettingsProvider';
+import { SyncProvider } from './state/SyncProvider';
 import { UIProvider } from './state/UIProvider';
 
 export default function App() {
@@ -15,6 +16,7 @@ export default function App() {
         <UIProvider>
           <AuthProvider>
             <CloudProvider>
+              <SyncProvider>
               <LibraryProvider>
                 <PlayerProvider>
                   <Shell />
@@ -28,6 +30,7 @@ export default function App() {
                   </ErrorBoundary>
                 </PlayerProvider>
               </LibraryProvider>
+              </SyncProvider>
             </CloudProvider>
           </AuthProvider>
         </UIProvider>

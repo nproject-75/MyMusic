@@ -76,6 +76,8 @@ export interface PlayRecord {
   id?: number;
   trackId: ID;
   playedAt: number;
+  /** Set by the sync layer once this play exists in listening_history. */
+  synced?: boolean;
 }
 
 export type ThemeMode = 'dark' | 'light' | 'system';

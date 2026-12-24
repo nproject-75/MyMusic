@@ -18,6 +18,39 @@ export interface FavoriteRefRow {
 }
 
 /**
+ * Sync journal for likes ( offline-first sync, Dexie v4). One row per
+ * TrackRef ever liked/unliked on this device, with the decisive event
+ * time. `likedAt` XOR `deletedAt` is set. Kept 90 days past deletion
+ * (tombstone horizon), then garbage-collected.
+ */
+export interface FavoriteSyncRow {
+  ref: string;
+  likedAt: number | null;
+  deletedAt: number | null;
+}
+
+/** Sync journal for playlists (Dexie v4): latest known state per
+ *  playlist nameKey — including tombstones for locally deleted or
+ *  renamed-away playlists, which the playlists table cannot remember. */
+export interface PlaylistSyncRow {
+  nameKey: string;
+  name: string;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+/** Pending-sync dirty keys (Dexie v4). Presence means "this entity
+ *  changed locally since the last successful cycle"; a cycle always
+ *  re-merges from full local+remote state, so this table is a durable
+ *  trigger + pending-count source, never a payload replay log. */
+export interface SyncQueueRow {
+  id?: number;
+  kind: 'favorite' | 'playlist' | 'history';
+  refKey: string;
+  queuedAt: number;
+}
+
+/**
  * A cloud song downloaded for offline playback (Phase 7). The audio bytes
  * live in the Cache API under `cacheKey`; this row is the accounting
  * record for size + LRU eviction.
@@ -44,6 +77,12 @@ export class MyMusicDB extends Dexie {
   favorites!: Table<FavoriteRefRow, string>;
   /** Cloud songs downloaded into the audio cache for offline playback. */
   offlineTracks!: Table<OfflineTrackRow, string>;
+  /** Like/unlike journal with event times (sync). */
+  favoriteSync!: Table<FavoriteSyncRow, string>;
+  /** Playlist nameKey journal incl. tombstones (sync). */
+  playlistSync!: Table<PlaylistSyncRow, string>;
+  /** Dirty-key queue for pending sync pushes (sync). */
+  syncQueue!: Table<SyncQueueRow, number>;
 
   constructor(name = DB_NAME) {
     super(name);
@@ -107,6 +146,22 @@ export class MyMusicDB extends Dexie {
       settings: 'key',
       favorites: 'ref',
       offlineTracks: 'ref, addedAt, lastUsedAt',
+    });
+    // Offline-first sync (logged-in users): like/playlist journals with
+    // event times + tombstones, and a durable dirty-key queue. Existing
+    // tables are unchanged (no upgrade needed: legacy likes without a
+    // journal row merge at version 0 and reconcile on first sync).
+    this.version(4).stores({
+      tracks: 'id, fingerprint, album, artist, albumArtist, addedAt, lastPlayedAt, playCount, title',
+      files: 'id',
+      playlists: 'id, name, createdAt, updatedAt',
+      plays: '++id, trackId, playedAt',
+      settings: 'key',
+      favorites: 'ref',
+      offlineTracks: 'ref, addedAt, lastUsedAt',
+      favoriteSync: 'ref',
+      playlistSync: 'nameKey',
+      syncQueue: '++id, queuedAt',
     });
   }
 }

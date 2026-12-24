@@ -1,5 +1,12 @@
 import type { AlbumGroup, ArtistGroup, PlayRecord, Playlist, Track } from '../types';
 import { db } from './db';
+import {
+  noteFavoriteMutation,
+  noteHistoryMutation,
+  notePlaylistDeleted,
+  notePlaylistMutation,
+  notePlaylistRenamed,
+} from './cloud/syncLocal';
 import { hasCloudCopy, sourceOf } from './trackRef';
 import { encodeKey, uid } from './utils';
 
@@ -46,6 +53,7 @@ export async function toggleFavorite(id: string): Promise<boolean> {
   if (!track) throw new Error('Track not found');
   const favorite = !track.favorite;
   await db.tracks.update(id, { favorite, updatedAt: Date.now() });
+  await noteFavoriteMutation(id, favorite);
   return favorite;
 }
 
@@ -60,6 +68,7 @@ export async function setFavoriteRef(ref: string, favorite: boolean): Promise<vo
   } else {
     await db.favorites.delete(ref);
   }
+  await noteFavoriteMutation(ref, favorite);
 }
 
 export async function getAudioFile(id: string): Promise<Blob | undefined> {
@@ -76,6 +85,7 @@ export async function recordPlay(id: string): Promise<void> {
     await db.tracks.update(id, { playCount: (track.playCount ?? 0) + 1, lastPlayedAt: now });
     await db.plays.add({ trackId: id, playedAt: now });
   });
+  await noteHistoryMutation(id);
   await pruneHistory();
 }
 
@@ -126,6 +136,11 @@ export async function deleteTrack(id: string): Promise<DeletedTrackSnapshot | nu
     }
   });
 
+  for (const playlistId of playlistIds) {
+    const playlist = await db.playlists.get(playlistId);
+    if (playlist) await notePlaylistMutation(playlist);
+  }
+
   return { track, file, playlistIds };
 }
 
@@ -145,6 +160,10 @@ export async function restoreTrack(snapshot: DeletedTrackSnapshot): Promise<void
       }
     }
   });
+  for (const playlistId of playlistIds) {
+    const playlist = await db.playlists.get(playlistId);
+    if (playlist) await notePlaylistMutation(playlist);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -162,6 +181,7 @@ export async function createPlaylist(name: string, trackIds: string[] = []): Pro
     updatedAt: now,
   };
   await db.playlists.add(playlist);
+  await notePlaylistMutation(playlist);
   return playlist;
 }
 
@@ -173,10 +193,17 @@ export async function updatePlaylist(id: string, patch: Partial<Pick<Playlist, '
   if (patch.description !== undefined) next.description = patch.description.trim() || undefined;
   if (patch.trackIds !== undefined) next.trackIds = [...new Set(patch.trackIds)];
   await db.playlists.update(id, next);
+  const updated = await db.playlists.get(id);
+  if (updated) {
+    if (updated.name !== current.name) await notePlaylistRenamed(current.name, updated);
+    else await notePlaylistMutation(updated);
+  }
 }
 
 export async function deletePlaylist(id: string): Promise<void> {
+  const existing = await db.playlists.get(id);
   await db.playlists.delete(id);
+  if (existing) await notePlaylistDeleted(existing.name);
 }
 
 export async function addTracksToPlaylist(playlistId: string, trackIds: string[]): Promise<number> {
@@ -188,6 +215,8 @@ export async function addTracksToPlaylist(playlistId: string, trackIds: string[]
     trackIds: [...playlist.trackIds, ...additions],
     updatedAt: Date.now(),
   });
+  const updated = await db.playlists.get(playlistId);
+  if (updated) await notePlaylistMutation(updated);
   return additions.length;
 }
 
@@ -198,6 +227,8 @@ export async function removeTrackFromPlaylist(playlistId: string, trackId: strin
     trackIds: playlist.trackIds.filter((id) => id !== trackId),
     updatedAt: Date.now(),
   });
+  const updated = await db.playlists.get(playlistId);
+  if (updated) await notePlaylistMutation(updated);
 }
 
 export async function reorderPlaylistTracks(playlistId: string, from: number, to: number): Promise<void> {
@@ -208,6 +239,8 @@ export async function reorderPlaylistTracks(playlistId: string, from: number, to
   const [moved] = trackIds.splice(from, 1);
   trackIds.splice(to, 0, moved);
   await db.playlists.update(playlistId, { trackIds, updatedAt: Date.now() });
+  const updated = await db.playlists.get(playlistId);
+  if (updated) await notePlaylistMutation(updated);
 }
 
 export async function findPlaylistByName(name: string): Promise<Playlist | undefined> {
