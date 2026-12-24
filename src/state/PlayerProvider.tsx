@@ -25,7 +25,10 @@ import {
   startQueue,
   type QueueState,
 } from '../lib/queue';
-import { getAudioFile } from '../lib/library';
+import { fromCloudTrackId, isCloudTrackId } from '../lib/cloud/adapter';
+import { getCachedCloudAudio } from '../lib/offlineCache';
+import { resolvePlayableUrl, type PlaybackResolverDeps } from '../lib/playbackResolver';
+import { useCloudOptional } from './CloudProvider';
 import { clamp } from '../lib/utils';
 import type { QueueOrigin, RepeatMode, Track } from '../types';
 import { useLibrary } from './LibraryProvider';
@@ -88,15 +91,31 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 const asArray = (value: string[] | string) => (Array.isArray(value) ? value : [value]);
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
-  const { tracksById, loading, logPlay } = useLibrary();
+  const { tracksById: localTracksById, loading, logPlay } = useLibrary();
+  const cloud = useCloudOptional();
+  const cloudReady = cloud?.ready ?? false;
+  // LibraryProvider's unified map already includes cloud refs (Phase 4);
+  // the player just consumes it.
+  const tracksById = localTracksById;
   const { settings, ready: settingsReady } = useSettings();
   const { toast } = useUI();
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const objectUrlRef = useRef<string | null>(null);
+  // Release callback for the currently resolved source (Phase 5 resolver);
+  // releasing a local entry revokes its object URL at zero refs.
+  const releaseUrlRef = useRef<(() => void) | null>(null);
+  const releaseCurrentUrl = useCallback(() => {
+    const release = releaseUrlRef.current;
+    releaseUrlRef.current = null;
+    release?.();
+  }, []);
   const currentIdRef = useRef<string | null>(null);
   const shouldPlayRef = useRef(false);
   const loggedRef = useRef<string | null>(null);
+  const loadedIdRef = useRef<string | null>(null);
+  const cloudTimerRef = useRef<number | null>(null);
+  const cloudRef = useRef(cloud);
+  cloudRef.current = cloud;
   const restoredPositionRef = useRef(0);
   const restoredRef = useRef(false);
   const volumeRef = useRef(0.85);
@@ -215,13 +234,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const id = currentIdRef.current;
       if (id && loggedRef.current !== id) {
         loggedRef.current = id;
-        void logPlay(id);
+        if (!isCloudTrackId(id)) void logPlay(id);
       }
     };
     const onPause = () => setIsPlaying(false);
+    const onTimeUpdate = () => {
+      setCurrentTime(audio.currentTime);
+    };
     const onWaiting = () => setIsBuffering(true);
     const onCanPlay = () => setIsBuffering(false);
-    const onTimeUpdate = () => setCurrentTime(audio.currentTime);
+
     const onLoadedMetadata = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) setDuration(audio.duration);
       if (restoredPositionRef.current > 0) {
@@ -236,12 +258,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     };
     const onError = () => {
       const code = audio.error?.code;
+      const failedId = currentIdRef.current;
+      const failedIsCloud = failedId ? isCloudTrackId(failedId) : false;
       const message =
         code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
           ? "This file's format isn't supported by your browser."
           : code === MediaError.MEDIA_ERR_DECODE
             ? 'The audio data appears to be corrupted.'
-            : 'The audio file could not be loaded.';
+            : code === MediaError.MEDIA_ERR_NETWORK
+              ? failedIsCloud
+                ? 'The cloud stream was interrupted. Check your connection and try again.'
+                : 'The audio file could not be loaded.'
+              : failedIsCloud
+                ? 'This cloud song could not be loaded. It may have been unshared or deleted.'
+                : 'The audio file could not be loaded.';
       setIsPlaying(false);
       setIsBuffering(false);
       setError(message);
@@ -276,10 +306,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       audio.removeAttribute('src');
       audio.load();
       audio.remove();
-      if (objectUrlRef.current) {
-        URL.revokeObjectURL(objectUrlRef.current);
-        objectUrlRef.current = null;
-      }
+      releaseCurrentUrl();
       audioContextRef.current?.close().catch(() => undefined);
       audioContextRef.current = null;
     };
@@ -295,13 +322,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!audio) return;
 
     if (!currentId) {
+      loadedIdRef.current = null;
       audio.pause();
       audio.removeAttribute('src');
       audio.load();
-      if (objectUrlRef.current) {
-        URL.revokeObjectURL(objectUrlRef.current);
-        objectUrlRef.current = null;
-      }
+      releaseCurrentUrl();
       setIsPlaying(false);
       setCurrentTime(0);
       setDuration(0);
@@ -310,56 +335,128 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
 
     let cancelled = false;
+    const cloudUuid = fromCloudTrackId(currentId);
+    // Avoid reloading the same source when the effect re-runs because
+    // cloud readiness flipped while a local track is playing.
+    if (loadedIdRef.current === currentId && audio.src) return;
+    if (cloudUuid && !cloudReady) return; // waits; effect re-runs when ready
+
+    const trackForLoad = currentTrack;
+    if (!trackForLoad) {
+      setIsBuffering(false);
+      notifyPlaybackError('This song is no longer in your library.');
+      return;
+    }
+
     setError(null);
     setIsBuffering(true);
     setCurrentTime(0);
     setDuration(currentTrack?.duration ?? 0);
     loggedRef.current = null;
 
+    const clearCloudTimer = () => {
+      if (cloudTimerRef.current !== null) {
+        window.clearTimeout(cloudTimerRef.current);
+        cloudTimerRef.current = null;
+      }
+    };
+
+    const startPlayback = async () => {
+      if (shouldPlayRef.current) {
+        try {
+          await audio.play();
+        } catch (playError) {
+          setIsPlaying(false);
+          setIsBuffering(false);
+          if (playError instanceof DOMException && playError.name === 'NotAllowedError') {
+            setError('Your browser blocked autoplay. Press play to start listening.');
+          } else {
+            notifyPlaybackError('The browser could not start playback for this file.');
+          }
+        }
+      } else {
+        setIsBuffering(false);
+      }
+    };
+
+    const buildResolverDeps = (): PlaybackResolverDeps => {
+      const active = cloudRef.current;
+      return {
+        storageBaseUrl: active?.client?.storageBaseUrl ?? null,
+        resolveCloudUrl: active ? (uuid) => active.resolvePlaybackUrl(uuid) : undefined,
+        getCachedAudio: active?.client
+          ? (track) => getCachedCloudAudio(track, active.client!.storageBaseUrl)
+          : undefined,
+      };
+    };
+
+    const scheduleCloudRefresh = (expiresAt: number) => {
+      clearCloudTimer();
+      const delay = Math.max(1000, expiresAt - Date.now() - 15_000);
+      cloudTimerRef.current = window.setTimeout(() => {
+        void (async () => {
+          if (cancelled) return;
+          try {
+            const fresh = await resolvePlayableUrl(trackForLoad, buildResolverDeps());
+            if (cancelled) {
+              fresh.release();
+              return;
+            }
+            const wasPlaying = !audio.paused;
+            restoredPositionRef.current = audio.currentTime > 0 ? audio.currentTime : 0;
+            const previousRelease = releaseUrlRef.current;
+            releaseUrlRef.current = fresh.release;
+            audio.src = fresh.url;
+            audio.load();
+            previousRelease?.();
+            if (fresh.expiresAt) scheduleCloudRefresh(fresh.expiresAt);
+            if (wasPlaying) void audio.play().catch(() => undefined);
+          } catch {
+            /* the audio error handler surfaces persistent failures */
+          }
+        })();
+      }, delay);
+    };
+
     void (async () => {
       try {
-        const blob = await getAudioFile(currentId);
-        if (cancelled) return;
-        if (!blob) {
-          setIsBuffering(false);
-          notifyPlaybackError('The audio file is missing from browser storage. Re-import this song to restore playback.');
+        const entry = await resolvePlayableUrl(trackForLoad, buildResolverDeps());
+        if (cancelled) {
+          entry.release();
           return;
         }
-        const nextUrl = URL.createObjectURL(blob);
-        const previous = objectUrlRef.current;
-        objectUrlRef.current = nextUrl;
-        audio.src = nextUrl;
+        // Stream cloud sources lazily: fetch metadata only until playback
+        // needs more — never prefetch the whole file. Local blobs are
+        // already on disk, so 'auto' costs nothing there.
+        audio.preload = entry.kind === 'cloud' ? 'metadata' : 'auto';
+        const previousRelease = releaseUrlRef.current;
+        releaseUrlRef.current = entry.release;
+        loadedIdRef.current = currentId;
+        audio.src = entry.url;
         audio.load();
-        if (previous) window.setTimeout(() => URL.revokeObjectURL(previous), 1500);
-
-        if (shouldPlayRef.current) {
-          try {
-            await audio.play();
-          } catch (playError) {
-            setIsPlaying(false);
-            setIsBuffering(false);
-            if (playError instanceof DOMException && playError.name === 'NotAllowedError') {
-              setError('Your browser blocked autoplay. Press play to start listening.');
-            } else {
-              notifyPlaybackError('The browser could not start playback for this file.');
-            }
-          }
-        } else {
-          setIsBuffering(false);
-        }
-      } catch {
+        previousRelease?.();
+        if (entry.kind === 'cloud' && entry.expiresAt) scheduleCloudRefresh(entry.expiresAt);
+        await startPlayback();
+      } catch (error) {
         if (!cancelled) {
           setIsBuffering(false);
-          notifyPlaybackError('This file could not be read from storage.');
+          notifyPlaybackError(
+            error instanceof Error
+              ? error.message
+              : cloudUuid
+                ? 'This cloud song could not be loaded. It may have been unshared or deleted.'
+                : 'This file could not be read from storage.',
+          );
         }
       }
     })();
 
     return () => {
       cancelled = true;
+      clearCloudTimer();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentId]);
+  }, [currentId, cloudReady]);
 
   /* ---------------------------------------------------------------- */
   /* Volume                                                           */
@@ -395,6 +492,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* ---------------------------------------------------------------- */
   useEffect(() => {
     if (loading || queueState.queue.length === 0) return;
+    if (!cloudReady && queueState.queue.some((id) => isCloudTrackId(id))) return;
     const existing = new Set(tracksById.keys());
     if (queueState.queue.some((id) => !existing.has(id))) {
       commitQueue(filterMissing(queueRef.current, existing));

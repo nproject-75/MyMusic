@@ -1,0 +1,31 @@
+# MyMusic V2 — local Supabase configuration (Phase 1)
+#
+# IMPORTANT: this project is intentionally NOT linked to any hosted
+# Supabase project. Nothing in Phase 1 ran
+# `supabase link`, `supabase db push`, or any deploy step. Secrets do not
+# belong in this file. The private `music` bucket is created by migration
+# 20261223120005 (single source of truth), not by this config.
+
+project_id = "mymusic-v2"
+
+[api]
+port = 54321
+schemas = ["public", "storage", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[storage]
+enabled = true
+# FREE-plan ceiling. The bucket-level limit is set again, precisely, in
+# migration 20261223120005 (52428800 bytes = 50 MiB); this is only the
+# local-development default for `supabase start`.
+file_size_limit = "50MiB"
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173"
+enable_signup = true

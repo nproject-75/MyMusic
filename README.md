@@ -1,168 +1,192 @@
 # MyMusic
 
 [![CI](https://github.com/nproject-75/MyMusic/actions/workflows/ci.yml/badge.svg)](https://github.com/nproject-75/MyMusic/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-my--music--virid.vercel.app-8b5cf6)](https://my-music-virid.vercel.app)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A private, offline-first music library that runs entirely in the browser. Import the audio files you
-already own, and MyMusic reads their tags, stores the audio in IndexedDB and gives you a polished
-player — no accounts, no uploads, no streaming services, no paid APIs.
+A private, offline-first music library with an optional shared cloud catalogue. Import the
+audio files you own and MyMusic reads their tags, stores them on your device and gives you a
+polished player — no accounts needed to browse or listen. If the owner connects a Supabase
+project, their uploads become a **public, read-only catalogue** that friends can stream
+(and optionally download for offline listening) straight from the browser. With no cloud
+configured at all, MyMusic is a fully local app.
 
 ![MyMusic home screen](docs/screenshots/home.png)
 
+## Screenshots
+
+| Library (cloud + device unified) | Now Playing |
+| --- | --- |
+| ![All Songs with cloud and device tracks](docs/screenshots/songs.png) | ![Now Playing view](docs/screenshots/now-playing.png) |
+
+<!-- Replace the two placeholder images above with real captures in docs/screenshots/. -->
+
+## How it works (hybrid architecture)
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│  Browser / PWA  (React 18 + TypeScript + Vite)                          │
+│                                                                        │
+│   ┌──────────────────────────────┐   ┌───────────────────────────────┐ │
+│   │  Local library (per device)  │   │  Unified library (TrackRefs)  │ │
+│   │  IndexedDB (Dexie):          │   │  local:<id>  ·  cloud:<uuid>  │ │
+│   │   tracks · files · playlists │◄──┤  deduped by fingerprint,      │ │
+│   │   plays · favorites · likes  │   │  local blob wins when present │ │
+│   └──────────────┬───────────────┘   └──────────────┬────────────────┘ │
+│                  │                                  │                  │
+│         ┌────────▼─────────┐               ┌────────▼────────────────┐ │
+│         │ Playback resolver │               │ CloudProvider (state)   │ │
+│         │ local blob → obj. │               │ public catalogue rows,  │ │
+│         │ URL · cloud → URL │               │ owner session, refresh  │ │
+│         └──────────────────┘               └────────┬────────────────┘ │
+│                                                     │ anon key only    │
+│   Service worker: precache app shell (autoUpdate)  │ (RLS is the guard)│
+│   + artwork stale-while-revalidate (~100 MB cap)   │                   │
+└────────────────────────────────────────────────────┼───────────────────┘
+                                                     │ HTTPS (PostgREST + Storage)
+                                        ┌────────────▼───────────────────┐
+                                        │  Supabase (optional, owner's)  │
+                                        │  public.cloud_tracks  (RLS:   │
+                                        │    anon SELECT; writes need    │
+                                        │    app_metadata.role='owner')  │
+                                        │  storage bucket "music"        │
+                                        │    (public read, 50 MiB cap,   │
+                                        │     owner-only writes)         │
+                                        └────────────────────────────────┘
+
+Offline downloads: "Make available offline" → Cache API (audio, LRU-capped
+in Settings, default 500 MB) + Dexie accounting table. Cached cloud songs
+play with no network; uncached ones are dimmed while offline.
+```
+
+**One library, two sources.** Every song has a canonical *TrackRef* id —
+`local:<dexieId>` for files stored on the device, `cloud:<uuid>` for catalogue
+entries. The All Songs page merges both, deduping by content fingerprint: if
+you also have an uploaded song locally, it plays from your own copy and works
+offline. Likes, playlists and play history start on each device
+(IndexedDB); visitors keep them there, while signed-in friend accounts can
+optionally sync them to their own private rows — friends never write to the
+owner's catalogue or to each other's data.
+
+**Security model in one line:** the Supabase *anon* key is public by design;
+Row Level Security is the boundary. Anon can read the catalogue and stream,
+but every catalogue write (table rows and storage objects) requires a JWT
+carrying `app_metadata.role = 'owner'`, which only the project owner can
+grant from the Dashboard. Friend-account data (profiles, likes, playlists,
+history, friendships) is own-rows-only under RLS, avatars live in a private
+bucket, and account deletion is self-service only. No service-role key ever
+ships in client code. See
+[docs/SETUP.md](docs/SETUP.md).
+
+## Who can do what
+
+Three modes, one app — **login is never required to listen**:
+
+| Capability | Visitor (signed out) | Friend account (signed in) | Owner (signed in) |
+| --- | --- | --- | --- |
+| Browse / stream the shared cloud catalogue | ✅ no account or prompt | ✅ | ✅ |
+| Import songs to **this device** (IndexedDB) | ✅ private to their browser | ✅ private to their browser | ✅ |
+| Play local songs offline | ✅ | ✅ | ✅ |
+| Like cloud songs, build playlists, queue them | ✅ on this device only | ✅ **syncs across their devices** (optional, can be paused) | ✅ syncs like a friend |
+| Download cloud songs for offline listening | ✅ per-device cache, Settings cap | ✅ | ✅ |
+| Find friends, send/cancel requests, see a friend's total play count | ❌ (hidden) | ✅ | ✅ |
+| Upload songs to the shared cloud catalogue | ❌ hidden in UI, rejected by RLS | ❌ hidden in UI, rejected by RLS | ✅ |
+| Delete cloud songs for everyone | ❌ | ❌ | ✅ |
+| Delete own account (cascades all friend data) | — | ✅ self-service | ✅ self-service |
+
+The cloud library stays **public** either way — friendship adds social
+signals (profiles, requests, play counts), never private sharing.
+
 ## Highlights
 
-- **Everything stays on the device.** Audio blobs live in IndexedDB, settings in IndexedDB, the play
-  queue in `localStorage`. Nothing is uploaded anywhere and there is no backend.
-- **Real playback.** HTML5 Audio plus the Web Audio API visualiser, with seek, volume, mute, shuffle,
-  repeat one/all, queue reordering and a sleep timer.
-- **Apple-Music-inspired glass UI.** Dark-first, light and system themes, collapsible sidebar,
-  responsive down to a 390 px phone with a mini player and full-screen "Now Playing" view.
-- **Offline PWA.** Installable, with a service worker that precaches the app shell so the library and
-  imported songs keep working with no connection.
-- **Metadata you can fix.** Automatic title / artist / album / year / genre / duration / artwork
-  extraction, manual editing, duplicate detection and corrupt-file handling.
+- **Local-first, cloud-optional.** Without any Supabase config the app is a
+  complete offline player; with it, one owner's uploads become everyone's
+  shared library.
+- **Real playback for mixed queues.** A single resolver serves local blobs
+  and cloud streams (with signed-URL retry); shuffle, repeat, seek, queue,
+  sleep timer, visualiser, lyrics and Media Session keys work identically
+  for both sources. Large on-screen "Buffering…" appears during cloud starts.
+- **Smart offline caching.** App shell precached (PWA, `autoUpdate`),
+  cloud artwork stale-while-revalidate under a ~100 MB cap, per-track
+  "Make available offline" downloads under a configurable (default 500 MB)
+  LRU-capped limit. Offline, cached cloud songs and all local songs play;
+  the rest are visibly dimmed.
+- **Apple-Music-inspired glass UI.** Dark/light/system themes, collapsible
+  sidebar, responsive down to a 390 px phone, mini player + full-screen
+  Now Playing, keyboard shortcuts (`Space`, `←/→`, `⌘K`, `G` then `H/S/A/P/L/R`, …).
+- **Metadata you can fix.** Automatic tag/duration/artwork extraction,
+  fingerprint duplicate detection, manual editing, corrupt-file handling.
+- **Hardened cloud layer.** Section-level error boundaries (a cloud outage
+  never white-screens the app), human-readable errors for quota/paused/
+  permission failures, debounced search, deduped refreshes, and an RLS
+  matrix proven against a real local PostgreSQL in CI.
 
-## Feature tour
+## Quick start
 
-### Importing music
+```bash
+npm ci
+npm run dev        # http://localhost:5173 — fully local mode, no setup needed
+```
 
-| Capability | Where |
-| --- | --- |
-| Multi-file picker and drag & drop (MP3, M4A, M4B, AAC, WAV, OGG, OGA, Opus, FLAC, WebM/WEBA, AIFF) | Import dialog |
-| Tag, duration and cover-art extraction (`music-metadata`) | Import dialog |
-| Per-file progress, "Added / Skipped / Failed" badges and a summary | Import dialog |
-| Duplicate detection by content fingerprint (not just filename) | Import dialog |
-| Corrupt or unsupported files are reported, never silently dropped | Import dialog |
-| Quota errors surface a message and leave your existing library untouched | Import dialog |
-| Manual metadata editing, artwork replacement/removal, embedded lyrics | Song menu → Edit details |
+```bash
+npm run typecheck  # strict TypeScript (app + node + service worker)
+npm test           # vitest — all Supabase access is mocked, no credentials needed
+npm run build      # production build (injectManifest service worker + precache)
+```
 
-### Playing
-
-- Transport: play/pause, previous/next, seek, volume, mute, shuffle, repeat one/all.
-- Queue: play next, add to queue, drag to reorder, clear, jump to any track.
-- Keyboard: `Space` play/pause, `←/→` seek 5 s, `Shift+←/→` track skip, `↑/↓` volume, `M` mute,
-  `S` shuffle, `R` repeat, `L` like, `Q` queue, `⌘/Ctrl+K` search, `G` then `H/S/A/P/L/R` navigation,
-  `?` shortcut list.
-- Extras: sleep timer (5–60 min or end of track), visualiser, lyrics panel, OS media-key support via
-  the Media Session API.
-- The queue, track and position are restored on reload when **Resume last session** is enabled.
-- Corrupt or missing audio stops playback with a readable error and a "Skip track" action.
-
-### Organising
-
-- **All Songs** with search, sort (title, artist, album, date added, duration), direction toggle and
-  artist / album / liked filters.
-- **Albums** and **Artists** grouped from tags, with detail pages.
-- **Playlists**: create, rename, describe, add/remove songs, reorder, undo removal, export as JSON or
-  M3U8, import JSON, delete.
-- **Liked Songs** and **Recently Played** with play counts.
-- **Delete** asks for confirmation by default (the prompt can be switched off in Settings) and always
-  offers an undo toast; the stored audio blob and artwork are removed with the track, and
-  playlists/queue are updated.
-
-### Settings and data safety
-
-- Theme (dark / light / system), collapsed sidebar, resume session, delete confirmation.
-- Storage panel showing usage against the browser quota plus a **Request persistence** action.
-- **Backup**: export library metadata, playlists, favourites and lyrics as JSON (audio is never
-  included) and restore it later by matching fingerprints. Playlists can be exported/imported
-  separately.
-- Clear listening history, install prompt, offline-ready indicator.
+To connect the shared cloud catalogue, follow
+**[docs/SETUP.md](docs/SETUP.md)** (create a Supabase project, apply one SQL
+file, make yourself owner, add two env vars — then optionally deploy to
+Vercel/Netlify).
 
 ## Tech stack
 
 | Layer | Choice |
 | --- | --- |
 | UI | React 18 + TypeScript (strict), React Router 6 |
-| Styling | Tailwind CSS 3, custom glass/theme tokens, `@fontsource-variable/inter` |
+| Styling | Tailwind CSS 3, custom glass/theme tokens |
 | Icons | `lucide-react` |
-| Storage | Dexie 4 / IndexedDB (`tracks`, `files`, `playlists`, `plays`, `settings`) |
+| Local storage | Dexie 4 / IndexedDB (tracks, files, playlists, plays, favorites, settings, offlineTracks) |
+| Cloud (optional) | Supabase: PostgREST + Storage, anon key + RLS (`app_metadata.role = 'owner'`) |
 | Audio | HTML5 `Audio` element + Web Audio `AnalyserNode` |
-| Build | Vite 7, `vite-plugin-pwa` (Workbox, `autoUpdate`) |
-| Tests | Vitest 4 + Testing Library + `fake-indexeddb` |
-
-## Getting started
-
-```bash
-npm install
-npm run dev        # http://localhost:5173 (binds 0.0.0.0)
-npm run build      # type-check + production build into dist/
-npm run preview    # serve dist/ (run npm run build first)
-npm run typecheck  # tsc -b
-npm test           # vitest run
-```
-
-Requires Node 20.19+ or 22.12+ (developed on Node 22). `npm ci` installs the exact lockfile.
+| PWA | Vite 7 + `vite-plugin-pwa` (Workbox `injectManifest`, `autoUpdate`) |
+| Native shells | Tauri 2 (desktop) and Capacitor 8 (Android) scaffolding in-repo |
 
 ## Project structure
 
 ```
 src/
-  components/
-    layout/     Shell, Sidebar, TopBar, SidePanel, PageHeader, ambient background
-    player/     PlayerBar (desktop + mini), NowPlayingOverlay, QueueList, LyricsPanel,
-                Visualizer, SleepTimerMenu
-    library/    TrackList, TrackMenu, Cards, UploadDialog, EditTrackDialog, PlaylistDialogs,
-                SearchOverlay
-    ui/         Modal, ConfirmDialog, Toasts, Artwork, Slider, EmptyState, ErrorBoundary, …
-  pages/        Home, Library, Songs, Albums, AlbumDetail, Artists, ArtistDetail, Playlists,
-                PlaylistDetail, Liked, Recent, Settings, NotFound
-  state/        SettingsProvider, UIProvider, LibraryProvider, PlayerProvider
-  lib/          db, library (data ops), queue (pure reducer), import, metadata, artwork,
-                fingerprint, storage, backup, playerPrefs, objectUrl, routes, utils
-  hooks/        useKeyboardShortcuts, useMediaQuery, useStorageInfo, useInstallPrompt, …
-tests/          unit + component tests and generated audio fixtures
-scripts/        generate-icons.py, make_fixtures.py
+  components/   UI (player, library, cloud, layout, ui primitives)
+  hooks/        useOnlineStatus, useDebouncedValue, keyboard shortcuts…
+  lib/
+    cloud/      Supabase client, catalogue/upload services, error mapping
+    playbackResolver.ts · offlineCache.ts · cacheLimits.ts · trackRef.ts
+    db.ts       Dexie schema (v4: sync journals) + settings store
+  pages/        Home, Songs, Albums, Artists, Playlists, Settings, …
+  state/        Settings, UI, Auth, Cloud, Library, Player providers
+supabase/migrations/   0001_init.sql = owner-public catalogue + RLS
+                       0001_storage.sql = public music bucket (guarded)
+                       0002_friend_accounts.sql = profiles, own-rows sync
+                       tables, friendships, RPCs
+                       0002_storage.sql = private avatars bucket (guarded)
+                       0003_friend_social.sql = username search, cancel
+                       request, friend play-count RPCs
+scripts/staging/       bootstrap.sql = all five migrations, one paste;
+                       verify.sql = read-only ok/FAIL checks
+tests/                 vitest unit/UI suites (Supabase mocked) +
+                       tests/database/ local-PostgreSQL RLS proofs
+docs/SETUP.md          step-by-step cloud + deploy guide
 ```
 
-### Data model
+## Documentation
 
-- `tracks` — metadata, artwork thumbnail (compressed JPEG), lyrics, favourite flag, accent colours,
-  `fileSize`, `fingerprint`.
-- `files` — `{ id, blob }` only, so the library UI never loads megabytes of audio.
-- `playlists` — ordered `trackIds`, description, timestamps.
-- `plays` — append-only play log used for history and play counts.
-- `settings` — a single `{ key: 'app', value }` row.
-
-Audio is played through a single `Audio` element with a ref-counted object URL that is revoked when
-the track changes or the app unmounts. The last theme is mirrored to `localStorage` so a reload paints
-the right palette before IndexedDB finishes loading.
-
-### Backups
-
-`buildBackup()` writes metadata keyed by fingerprint and relative file name, never audio. `applyBackup()`
-matches entries against the songs already in this browser and reattaches playlists, favourites, lyrics
-and play counts without deleting anything. A backup that matches nothing produces an explanatory toast
-instead of a destructive import.
-
-## Testing
-
-Continuous integration (`.github/workflows/ci.yml`) runs `npm ci`, `npm run typecheck`, `npm test` and
-`npm run build` on Node 22 for every pull request to `main` and every push to `main`.
-
-There are two layers of verification:
-
-1. **Automated unit/component tests** — `npm test` runs 61 Vitest tests covering the queue engine,
-   utility functions, library operations, import helpers, backup/restore and the app shell.
-2. **Real-browser acceptance runs** — during development the production build was exercised in
-   headless Chromium against `npm run preview`: importing real (synthesised) audio, verifying IndexedDB
-   rows, playing and seeking audio, queue/lyrics/visualiser, playlist CRUD, keyboard shortcuts, theming,
-   backup download and restore, service-worker offline playback and mobile layout. Those harnesses are
-   not part of this repository, so the reproducible check is `npm test` plus `npm run build`; the
-   screenshot in `docs/screenshots/` comes from that process.
-
-Audio fixtures are original sine-wave tones generated by `scripts/make_fixtures.py`; no copyrighted
-material is included.
-
-## Browser support and limitations
-
-- Audio format support is whatever the browser can decode: MP3/AAC/WAV/OGG generally work, FLAC/ALAC
-  depend on the browser. Unsupported files are reported at import time.
-- Storage is bounded by the browser's quota. The settings page shows usage and can request persistent
-  storage, but clearing site data always removes the library — export a backup regularly.
-- Backups contain metadata only: audio cannot be copied between devices by a website.
-- Visualiser and volume ramps require the Web Audio API; playback still works without it.
-- The app never fetches audio or metadata from the network.
+- **[docs/SETUP.md](docs/SETUP.md)** — Supabase setup (project, SQL, owner
+  role, env vars) and Vercel/Netlify deployment.
+- **[docs/STAGING.md](docs/STAGING.md)** — manual staging-test script
+  (visitor / friend / owner / account-deletion scenarios V1–A1).
+- [CONTRIBUTING.md](CONTRIBUTING.md) — dev workflow, test conventions, PR guide.
+- [CHANGELOG.md](CHANGELOG.md) — release history.
 
 ## License
 
-Personal project. Use only audio you have the right to play.
+[MIT](LICENSE)

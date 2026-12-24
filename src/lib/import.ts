@@ -3,6 +3,7 @@ import { compressArtwork, extractPalette } from './artwork';
 import { db } from './db';
 import { fingerprintFile } from './fingerprint';
 import { guessMimeType, isProbablyAudio, probeAudioDuration, readTags } from './metadata';
+import { toLocalTrackRef } from './trackRef';
 import { gradientFor, uid } from './utils';
 
 export interface ImportOptions {
@@ -135,7 +136,8 @@ export async function importFiles(files: File[], options: ImportOptions = {}): P
       const now = Date.now();
 
       const track: Track = {
-        id: uid('trk'),
+        id: toLocalTrackRef(uid('trk')),
+        source: 'local',
         title,
         artist,
         album,

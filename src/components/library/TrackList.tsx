@@ -1,13 +1,16 @@
 import { GripVertical, Play } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { albumPath, artistPath } from '../../lib/routes';
+import { sourceOf } from '../../lib/trackRef';
 import { cn, formatTime, pluralize } from '../../lib/utils';
 import { useLibrary } from '../../state/LibraryProvider';
 import { usePlayer } from '../../state/PlayerProvider';
 import type { QueueOrigin, Track } from '../../types';
 import { EqualizerBars } from '../player/Visualizer';
 import { Artwork } from '../ui/Artwork';
+import { SourceBadge } from './SourceBadge';
 import { TrackMenu } from './TrackMenu';
 
 interface TrackListProps {
@@ -19,6 +22,8 @@ interface TrackListProps {
   onRemoveTrack?: (track: Track) => void;
   removeLabel?: string;
   onReorder?: (from: number, to: number) => void;
+  /** Extra per-row actions (e.g. owner-only cloud delete) shown before the track menu. */
+  renderActions?: (track: Track) => ReactNode;
   emptyState?: ReactNode;
   className?: string;
 }
@@ -32,11 +37,13 @@ export function TrackList({
   onRemoveTrack,
   removeLabel,
   onReorder,
+  renderActions,
   emptyState,
   className,
 }: TrackListProps) {
   const player = usePlayer();
   const { tracksById } = useLibrary();
+  const online = useOnlineStatus();
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
 
@@ -70,6 +77,8 @@ export function TrackList({
           const isCurrent = player.currentTrackId === track.id;
           const isPlaying = isCurrent && player.isPlaying;
           const album = tracksById.get(track.id)?.album ?? track.album;
+          // Phase 7: cloud songs that aren't downloaded can't play offline.
+          const offlineBlocked = !online && sourceOf(track) === 'cloud' && !track.offlineReady;
           return (
             <li
               key={track.id}
@@ -120,6 +129,7 @@ export function TrackList({
                     : 'grid-cols-[22px_minmax(0,1fr)_52px_36px] sm:grid-cols-[28px_minmax(0,1fr)_64px_72px]',
                 dragIndex === index && 'opacity-50',
                 overIndex === index && dragIndex !== null && 'ring-1 ring-accent/60',
+                offlineBlocked && 'opacity-55',
               )}
               data-playing={isCurrent}
             >
@@ -147,6 +157,7 @@ export function TrackList({
                 {showArtwork && (
                   <Artwork
                     blob={track.artwork}
+                    url={track.artworkUrl}
                     seed={`${track.album} ${track.artist}`}
                     className="h-10 w-10"
                     rounded="rounded-md"
@@ -170,6 +181,10 @@ export function TrackList({
                     >
                       {track.artist}
                     </Link>
+                    <SourceBadge track={track} />
+                    {offlineBlocked && (
+                      <span className="shrink-0 text-[10px] font-medium text-amber-300">Offline — not available</span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -188,6 +203,7 @@ export function TrackList({
               <span className="text-right text-[11px] tabular-nums text-faint sm:text-[11.5px]">{formatTime(track.duration)}</span>
 
               <div className="flex items-center justify-end">
+                {renderActions?.(track)}
                 <TrackMenu
                   track={track}
                   onRemoveFromPlaylist={onRemoveTrack ? () => onRemoveTrack(track) : undefined}

@@ -25,6 +25,7 @@ import { usePlayer } from '../../state/PlayerProvider';
 import { useUI } from '../../state/UIProvider';
 import { Artwork } from '../ui/Artwork';
 import { Slider } from '../ui/Slider';
+import { CloudBufferingIndicator } from './CloudBufferingIndicator';
 import { SleepTimerMenu } from './SleepTimerMenu';
 
 export function PlayerBar() {
@@ -78,6 +79,7 @@ export function PlayerBar() {
             >
               {track.artist}
             </Link>
+            <CloudBufferingIndicator className="mt-0.5" />
           </div>
           <button
             type="button"
@@ -216,6 +218,7 @@ export function PlayerBar() {
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] font-semibold leading-tight text-ink">{track.title}</span>
             <span className="mt-0.5 block truncate text-[11.5px] text-dim">{track.artist}</span>
+            <CloudBufferingIndicator className="mt-0.5" />
           </span>
           <ChevronUp size={14} className="shrink-0 text-faint" aria-hidden="true" />
         </button>

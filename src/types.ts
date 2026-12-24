@@ -2,6 +2,9 @@
 
 export type ID = string;
 
+/** Where a track in the unified library lives (see lib/trackRef.ts). */
+export type TrackSource = 'local' | 'cloud';
+
 /** A track's metadata. Artwork is stored as a small compressed blob. */
 export interface Track {
   id: ID;
@@ -30,6 +33,28 @@ export interface Track {
   lastPlayedAt?: number;
   addedAt: number;
   updatedAt: number;
+  /**
+   * Unified-library provenance (Phase 4). Set by LibraryProvider's merge
+   * (and the cloud adapter); absent on raw Dexie rows, where it is derived
+   * from the `local:`/`cloud:` id prefix.
+   */
+  source?: TrackSource;
+  /**
+   * Deduped entries only: a local track whose fingerprint matches a cloud
+   * track keeps its local id/blob and points back here (`cloud:<uuid>`).
+   */
+  cloudRef?: string;
+  /** Deduped entries only: the cloud song also plays from the local blob offline. */
+  availableOffline?: boolean;
+  /**
+   * Public-catalogue tracks only: the `music` bucket object key, so the
+   * playback resolver can build the public-read stream URL directly.
+   */
+  storagePath?: string;
+  /** Cloud tracks only: downloaded into the device audio cache (Phase 7). */
+  offlineReady?: boolean;
+  /** Cloud tracks only: public artwork object URL, when the row has artwork. */
+  artworkUrl?: string;
 }
 
 /** Audio payloads live in a separate table so the UI never loads them in bulk. */
@@ -51,6 +76,8 @@ export interface PlayRecord {
   id?: number;
   trackId: ID;
   playedAt: number;
+  /** Set by the sync layer once this play exists in listening_history. */
+  synced?: boolean;
 }
 
 export type ThemeMode = 'dark' | 'light' | 'system';
@@ -60,6 +87,8 @@ export interface AppSettings {
   sidebarCollapsed: boolean;
   resumeOnStart: boolean;
   confirmBeforeDelete: boolean;
+  /** Cap (MB) for downloaded cloud audio in the offline cache (Phase 7). */
+  offlineAudioCapMb: number;
 }
 
 export type RepeatMode = 'off' | 'all' | 'one';

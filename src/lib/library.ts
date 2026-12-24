@@ -1,5 +1,13 @@
 import type { AlbumGroup, ArtistGroup, PlayRecord, Playlist, Track } from '../types';
 import { db } from './db';
+import {
+  noteFavoriteMutation,
+  noteHistoryMutation,
+  notePlaylistDeleted,
+  notePlaylistMutation,
+  notePlaylistRenamed,
+} from './cloud/syncLocal';
+import { hasCloudCopy, sourceOf } from './trackRef';
 import { encodeKey, uid } from './utils';
 
 /* ------------------------------------------------------------------ */
@@ -45,7 +53,22 @@ export async function toggleFavorite(id: string): Promise<boolean> {
   if (!track) throw new Error('Track not found');
   const favorite = !track.favorite;
   await db.tracks.update(id, { favorite, updatedAt: Date.now() });
+  await noteFavoriteMutation(id, favorite);
   return favorite;
+}
+
+/**
+ * Persist or clear a like for a track with no local row (cloud tracks).
+ * Local likes stay on the track row's `favorite` flag; this table is the
+ * overflow store keyed by TrackRef (`cloud:<uuid>`).
+ */
+export async function setFavoriteRef(ref: string, favorite: boolean): Promise<void> {
+  if (favorite) {
+    await db.favorites.put({ ref });
+  } else {
+    await db.favorites.delete(ref);
+  }
+  await noteFavoriteMutation(ref, favorite);
 }
 
 export async function getAudioFile(id: string): Promise<Blob | undefined> {
@@ -62,6 +85,7 @@ export async function recordPlay(id: string): Promise<void> {
     await db.tracks.update(id, { playCount: (track.playCount ?? 0) + 1, lastPlayedAt: now });
     await db.plays.add({ trackId: id, playedAt: now });
   });
+  await noteHistoryMutation(id);
   await pruneHistory();
 }
 
@@ -112,6 +136,11 @@ export async function deleteTrack(id: string): Promise<DeletedTrackSnapshot | nu
     }
   });
 
+  for (const playlistId of playlistIds) {
+    const playlist = await db.playlists.get(playlistId);
+    if (playlist) await notePlaylistMutation(playlist);
+  }
+
   return { track, file, playlistIds };
 }
 
@@ -131,6 +160,10 @@ export async function restoreTrack(snapshot: DeletedTrackSnapshot): Promise<void
       }
     }
   });
+  for (const playlistId of playlistIds) {
+    const playlist = await db.playlists.get(playlistId);
+    if (playlist) await notePlaylistMutation(playlist);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -148,6 +181,7 @@ export async function createPlaylist(name: string, trackIds: string[] = []): Pro
     updatedAt: now,
   };
   await db.playlists.add(playlist);
+  await notePlaylistMutation(playlist);
   return playlist;
 }
 
@@ -159,10 +193,17 @@ export async function updatePlaylist(id: string, patch: Partial<Pick<Playlist, '
   if (patch.description !== undefined) next.description = patch.description.trim() || undefined;
   if (patch.trackIds !== undefined) next.trackIds = [...new Set(patch.trackIds)];
   await db.playlists.update(id, next);
+  const updated = await db.playlists.get(id);
+  if (updated) {
+    if (updated.name !== current.name) await notePlaylistRenamed(current.name, updated);
+    else await notePlaylistMutation(updated);
+  }
 }
 
 export async function deletePlaylist(id: string): Promise<void> {
+  const existing = await db.playlists.get(id);
   await db.playlists.delete(id);
+  if (existing) await notePlaylistDeleted(existing.name);
 }
 
 export async function addTracksToPlaylist(playlistId: string, trackIds: string[]): Promise<number> {
@@ -174,6 +215,8 @@ export async function addTracksToPlaylist(playlistId: string, trackIds: string[]
     trackIds: [...playlist.trackIds, ...additions],
     updatedAt: Date.now(),
   });
+  const updated = await db.playlists.get(playlistId);
+  if (updated) await notePlaylistMutation(updated);
   return additions.length;
 }
 
@@ -184,6 +227,8 @@ export async function removeTrackFromPlaylist(playlistId: string, trackId: strin
     trackIds: playlist.trackIds.filter((id) => id !== trackId),
     updatedAt: Date.now(),
   });
+  const updated = await db.playlists.get(playlistId);
+  if (updated) await notePlaylistMutation(updated);
 }
 
 export async function reorderPlaylistTracks(playlistId: string, from: number, to: number): Promise<void> {
@@ -194,6 +239,8 @@ export async function reorderPlaylistTracks(playlistId: string, from: number, to
   const [moved] = trackIds.splice(from, 1);
   trackIds.splice(to, 0, moved);
   await db.playlists.update(playlistId, { trackIds, updatedAt: Date.now() });
+  const updated = await db.playlists.get(playlistId);
+  if (updated) await notePlaylistMutation(updated);
 }
 
 export async function findPlaylistByName(name: string): Promise<Playlist | undefined> {
@@ -297,6 +344,76 @@ export function groupArtists(tracks: Track[], albums = groupAlbums(tracks)): Art
     if (artist) artist.albums.push(album);
   }
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/* ------------------------------------------------------------------ */
+/* Unified library (Phase 4): local + cloud merge                    */
+/* ------------------------------------------------------------------ */
+
+export type SourceFilter = 'all' | 'cloud' | 'device';
+
+/**
+ * Whether a unified track belongs in a source-filtered view. A deduped
+ * entry (local blob + cloud copy) counts for both filters: it is on this
+ * device and in the cloud.
+ */
+export function matchesSourceFilter(track: Track, filter: SourceFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'cloud') return hasCloudCopy(track);
+  return sourceOf(track) === 'local';
+}
+
+/**
+ * Merge on-device tracks with cloud catalogue tracks into one list.
+ *
+ * - Local tracks keep their metadata, likes and play counts; `source` is
+ *   annotated for the UI.
+ * - A cloud track whose fingerprint matches a local track collapses into
+ *   that local entry (one row, local blob preferred so it works offline),
+ *   marked with `cloudRef` + `availableOffline`.
+ * - Remaining cloud tracks are metadata-only entries (never audio);
+ *   `cloudFavoriteRefs` overlays device-local likes onto them.
+ *
+ * Result is sorted most-recently-added first, matching the library order.
+ */
+export function mergeUnifiedTracks(
+  localTracks: Track[],
+  cloudTracks: Track[],
+  cloudFavoriteRefs: ReadonlySet<string> = new Set(),
+  offlineRefs: ReadonlySet<string> = new Set(),
+): Track[] {
+  const localByFingerprint = new Map<string, Track>();
+  for (const track of localTracks) {
+    if (track.fingerprint && !localByFingerprint.has(track.fingerprint)) {
+      localByFingerprint.set(track.fingerprint, track);
+    }
+  }
+
+  const dedupedCloudRefs = new Map<string, string>(); // local ref -> cloud ref
+  const cloudOnly: Track[] = [];
+  for (const cloudTrack of cloudTracks) {
+    const local = cloudTrack.fingerprint ? localByFingerprint.get(cloudTrack.fingerprint) : undefined;
+    if (local && !dedupedCloudRefs.has(local.id)) {
+      dedupedCloudRefs.set(local.id, cloudTrack.id);
+    } else {
+      cloudOnly.push({
+        ...cloudTrack,
+        source: 'cloud',
+        favorite: cloudTrack.favorite || cloudFavoriteRefs.has(cloudTrack.id),
+        offlineReady: cloudTrack.offlineReady || offlineRefs.has(cloudTrack.id),
+      });
+    }
+  }
+
+  const merged: Track[] = localTracks.map((track) => {
+    const cloudRef = dedupedCloudRefs.get(track.id);
+    const source = sourceOf(track);
+    return cloudRef
+      ? { ...track, source, cloudRef, availableOffline: true }
+      : { ...track, source };
+  });
+
+  return [...merged, ...cloudOnly].sort((a, b) => b.addedAt - a.addedAt);
 }
 
 export function searchTracks(tracks: Track[], query: string): Track[] {

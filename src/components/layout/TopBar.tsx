@@ -2,6 +2,8 @@ import { Keyboard, Menu, Moon, Search, Sun, Upload, WifiOff } from 'lucide-react
 import { useEffect, useState } from 'react';
 import { useSettings } from '../../state/SettingsProvider';
 import { useUI } from '../../state/UIProvider';
+import { AccountControl } from '../cloud/AccountControl';
+import { ErrorBoundary } from '../ui/ErrorBoundary';
 
 function useOnlineStatus() {
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
@@ -64,6 +66,9 @@ export function TopBar({ onOpenNav, onShowShortcuts }: { onOpenNav: () => void; 
           <span className="hidden sm:inline">Import music</span>
           <span className="sm:hidden">Import</span>
         </button>
+        <ErrorBoundary fallback={null}>
+          <AccountControl />
+        </ErrorBoundary>
       </div>
     </header>
   );

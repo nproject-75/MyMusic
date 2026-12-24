@@ -17,6 +17,7 @@ import { NavLink, Link } from 'react-router-dom';
 import { cn, formatDurationLong } from '../../lib/utils';
 import { useLibrary } from '../../state/LibraryProvider';
 import { useSettings } from '../../state/SettingsProvider';
+import { CloudModeBadge } from '../cloud/CloudModeBadge';
 import { useUI } from '../../state/UIProvider';
 
 const PRIMARY_NAV = [
@@ -142,6 +143,12 @@ function SidebarContent({
           ))}
         </div>
 
+        {/* No login prompt in navigation, by design: the public cloud
+            library is read-only for anonymous visitors (login must never
+            be required to listen). Owner sign-in lives discreetly in
+            Settings (Owner login, email magic link). Cloud uploads happen
+            from the import dialog's destination toggle, not a page. */}
+
         {!collapsed && playlists.length > 0 && (
           <>
             <div className="flex items-center justify-between px-3 pb-1 pt-5">
@@ -197,6 +204,9 @@ function SidebarContent({
       </nav>
 
       <div className="border-t border-line p-3">
+        <div className={collapsed ? 'mb-1' : 'mb-2'}>
+          <CloudModeBadge collapsed={collapsed} />
+        </div>
         {!collapsed && (
           <div className="mb-2 rounded-xl border border-line bg-surface px-3 py-2">
             <div className="flex items-center gap-2 text-[11px] font-medium text-dim">

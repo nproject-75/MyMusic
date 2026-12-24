@@ -1,4 +1,5 @@
 import { AddToPlaylistDialog, NewPlaylistDialog } from './library/PlaylistDialogs';
+import { OfflineDownloadsPanel } from './library/OfflineDownloadsPanel';
 import { EditTrackDialog } from './library/EditTrackDialog';
 import { SearchOverlay } from './library/SearchOverlay';
 import { UploadDialog } from './library/UploadDialog';
@@ -14,6 +15,7 @@ export function GlobalOverlays() {
       <AddToPlaylistDialog />
       <NewPlaylistDialog />
       <NowPlayingOverlay />
+      <OfflineDownloadsPanel />
     </>
   );
 }

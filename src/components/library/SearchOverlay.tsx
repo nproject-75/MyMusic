@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, CornerDownLeft, Disc3, ListMusic, Music4, Search, U
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { searchTracks } from '../../lib/library';
 import { artistPath, playlistPath } from '../../lib/routes';
 import { cn } from '../../lib/utils';
@@ -34,7 +35,9 @@ export function SearchOverlay() {
     return () => cancelAnimationFrame(raf);
   }, [searchOpen]);
 
-  const trimmed = query.trim();
+  // Results filter on the debounced query (250 ms) so fast typing does
+  // not re-filter the whole library on every keystroke.
+  const trimmed = useDebouncedValue(query, 250).trim();
   const songs = useMemo(() => (trimmed ? searchTracks(tracks, trimmed).slice(0, 7) : recent.slice(0, 5).map((entry) => entry.track)), [tracks, trimmed, recent]);
   const albumResults = useMemo(() => {
     if (!trimmed) return [];

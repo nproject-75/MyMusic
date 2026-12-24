@@ -1,20 +1,29 @@
 import {
   Check,
+  Cloud,
   Database,
   Download,
   HardDrive,
   Info,
   Laptop,
   Moon,
+  Share2,
   ShieldCheck,
   Smartphone,
   Sun,
   Trash2,
   Upload,
+  User,
   Wifi,
 } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState } from 'react';
 import { PageHeader } from '../components/layout/PageHeader';
+import { ErrorBoundary } from '../components/ui/ErrorBoundary';
+import { AccountSyncSection } from '../components/cloud/AccountSyncSection';
+import { CloudModeBadge } from '../components/cloud/CloudModeBadge';
+import { OwnerLogin } from '../components/cloud/OwnerLogin';
+import { SupabaseConfigForm } from '../components/cloud/SupabaseConfigForm';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { useStorageInfo } from '../hooks/useStorageInfo';
 import {
@@ -28,13 +37,21 @@ import {
   parsePlaylistExport,
   safeFileName,
 } from '../lib/backup';
+import { audioCacheCapBytes } from '../lib/cacheLimits';
+import { db } from '../lib/db';
 import { clearHistory } from '../lib/library';
+import { evictToFit } from '../lib/offlineCache';
+import { appShareUrl, buildShareMessage, copyTextToClipboard } from '../lib/share';
 import { requestPersistentStorage } from '../lib/storage';
+import { sourceOf } from '../lib/trackRef';
 import { formatBytes, formatDate } from '../lib/utils';
+import { useCloudOptional } from '../state/CloudProvider';
 import { useLibrary } from '../state/LibraryProvider';
 import { useSettings } from '../state/SettingsProvider';
 import { useUI } from '../state/UIProvider';
 import type { ThemeMode } from '../types';
+
+const OFFLINE_CAP_OPTIONS = [100, 250, 500, 1000];
 
 const THEMES: { value: ThemeMode; label: string; icon: typeof Sun; description: string }[] = [
   { value: 'dark', label: 'Dark', icon: Moon, description: 'Studio black' },
@@ -52,7 +69,44 @@ export default function SettingsPage() {
   const [requesting, setRequesting] = useState(false);
   const backupInput = useRef<HTMLInputElement | null>(null);
   const playlistInput = useRef<HTMLInputElement | null>(null);
-  const audioBytes = tracks.reduce((sum, track) => sum + track.fileSize, 0);
+  const cloud = useCloudOptional();
+  // "This device" storage counts only on-device songs; cloud tracks stream
+  // and are never downloaded into IndexedDB.
+  const localTracks = tracks.filter((track) => sourceOf(track) === 'local');
+  const audioBytes = localTracks.reduce((sum, track) => sum + track.fileSize, 0);
+  const cloudRows = cloud?.publicRows ?? [];
+  const cloudBytes = cloudRows.reduce((sum, row) => sum + row.file_size, 0);
+  const offlineRows = useLiveQuery(() => db.offlineTracks.toArray(), []);
+  const offlineBytes = (offlineRows ?? []).reduce((sum, row) => sum + row.sizeBytes, 0);
+
+  const changeOfflineCap = async (mb: number) => {
+    await update({ offlineAudioCapMb: mb });
+    const evicted = await evictToFit(0, audioCacheCapBytes(mb));
+    if (evicted.length > 0) {
+      ui.toast({
+        title: 'Offline songs removed',
+        description: `${evicted.length} downloaded ${evicted.length === 1 ? 'song was' : 'songs were'} removed to fit the new ${mb} MB limit (least recently played first).`,
+      });
+    }
+  };
+
+  const shareApp = async () => {
+    const url = appShareUrl();
+    const copied = await copyTextToClipboard(buildShareMessage(url));
+    if (copied) {
+      ui.toast({
+        variant: 'success',
+        title: 'Link copied',
+        description: 'Friends will see the shared cloud songs. Their own imports stay on their devices.',
+      });
+    } else {
+      ui.toast({
+        variant: 'error',
+        title: 'Copy failed',
+        description: `Send this link manually: ${url}`,
+      });
+    }
+  };
 
   const exportBackup = () => {
     const backup = buildBackup(tracks, playlists, settings);
@@ -150,6 +204,38 @@ export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-7">
       <PageHeader eyebrow="Preferences" title="Settings" subtitle="Everything is stored locally in this browser. Nothing leaves your device." />
+      <div className="mt-6">
+        <CloudModeBadge variant="card" />
+      </div>
+      <section className="mt-6 rounded-3xl bg-surface p-4 shadow-glass" aria-label="Supabase project for this device">
+        <h2 className="text-sm font-semibold">Supabase project (this device)</h2>
+        <p className="mb-3 mt-1 text-xs leading-relaxed text-dim">
+          Point this install at your staging project without rebuilding — no environment variables needed.
+        </p>
+        <SupabaseConfigForm
+          onSaved={() => {
+            // Reload so every provider (auth/cloud/player) re-resolves with
+            // the newly saved config, whichever mode we saved/cleared from.
+            window.setTimeout(() => window.location.reload(), 600);
+          }}
+        />
+      </section>
+
+      <section className="mt-6 rounded-3xl bg-surface p-4 shadow-glass" aria-label="Owner login">
+        <ErrorBoundary compact title="Owner login unavailable" description="The owner sign-in section hit an unexpected error. Your settings and local library are unaffected — reload the page or try again later.">
+          <OwnerLogin />
+        </ErrorBoundary>
+      </section>
+
+      <Section
+        title="Account & sync"
+        description="Optional account: sync likes & playlists across devices and connect with friends. Listening and your local library never need sign-in."
+        icon={<User size={16} />}
+      >
+        <ErrorBoundary compact title="Account & sync unavailable" description="The account section hit an unexpected error. You are still signed in as before; reload the page to retry.">
+          <AccountSyncSection />
+        </ErrorBoundary>
+      </Section>
 
       <Section title="Appearance" description="Choose how MyMusic looks. Dark is the default for late-night listening." icon={<Moon size={16} />}>
         <div className="grid gap-2 sm:grid-cols-3">
@@ -210,15 +296,20 @@ export default function SettingsPage() {
         </div>
       </Section>
 
-      <Section title="Storage" description="Your audio is saved in IndexedDB inside this browser." icon={<HardDrive size={16} />}>
-        <div className="rounded-xl border border-line bg-surface p-4">
+      <Section title="Storage" description="Songs on this device live in IndexedDB; the shared cloud library streams read-only." icon={<HardDrive size={16} />}>
+        <div className="space-y-5 py-1">
+          <div>
+            <h3 className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.08em] text-dim">
+              <HardDrive size={13} aria-hidden="true" /> This device
+            </h3>
+            <div className="rounded-xl border border-line bg-surface p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-[13px] font-medium text-ink">
                 {storageLoading ? 'Calculating…' : info?.supported ? `${formatBytes(info.usage)} used` : 'Storage estimate unavailable'}
               </p>
               <p className="mt-0.5 text-[11.5px] text-dim">
-                {tracks.length} songs · {formatBytes(audioBytes)} of audio
+                {localTracks.length} songs · {formatBytes(audioBytes)} of audio
                 {info?.quota ? ` · about ${formatBytes(Math.max(0, info.quota - info.usage))} free` : ''}
               </p>
             </div>
@@ -258,6 +349,70 @@ export default function SettingsPage() {
               Some browsers grant this automatically based on how often you use the app. Clearing site data or uninstalling the browser will always remove local music.
             </p>
           )}
+            </div>
+          </div>
+
+          <div>
+            <h3 className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.08em] text-dim">
+              <Cloud size={13} aria-hidden="true" /> Shared cloud
+            </h3>
+            <div className="rounded-xl border border-line bg-surface p-4">
+              {!cloud?.client ? (
+                <p className="text-[12px] leading-relaxed text-dim">
+                  No shared cloud library is configured on this device. Songs you import stay on this device only.
+                </p>
+              ) : cloud.publicStatus === 'loading' ? (
+                <p className="text-[12px] text-dim">Loading cloud library…</p>
+              ) : cloud.publicStatus === 'error' ? (
+                <p className="text-[12px] leading-relaxed text-dim">
+                  The cloud library couldn’t be loaded right now. Check your connection — songs on this device still work offline.
+                </p>
+              ) : (
+                <>
+                  <p className="text-[13px] font-medium text-ink">
+                    {cloudRows.length} {cloudRows.length === 1 ? 'song' : 'songs'} · {formatBytes(cloudBytes)} in the shared cloud
+                  </p>
+                  <p className="mt-0.5 text-[11.5px] leading-relaxed text-dim">
+                    Read-only: cloud songs stream over the network and aren’t stored in this browser. Likes and
+                    playlists you add for them are kept on this device only.
+                  </p>
+                  <div className="mt-3 border-t border-line/60 pt-3">
+                    <label className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-dim">
+                      <span>Offline download limit</span>
+                      <select
+                        value={settings.offlineAudioCapMb}
+                        onChange={(event) => void changeOfflineCap(Number(event.target.value))}
+                        className="h-9 rounded-lg border border-line bg-surface px-2 text-[12px] text-ink outline-none transition-colors hover:border-line-strong focus-visible:ring-2 focus-visible:ring-accent/60"
+                        aria-label="Offline download limit"
+                      >
+                        {!OFFLINE_CAP_OPTIONS.includes(settings.offlineAudioCapMb) && (
+                          <option value={settings.offlineAudioCapMb}>{settings.offlineAudioCapMb} MB</option>
+                        )}
+                        {OFFLINE_CAP_OPTIONS.map((mb) => (
+                          <option key={mb} value={mb}>
+                            {mb} MB
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <p className="mt-1.5 text-[11px] text-faint">
+                      {formatBytes(offlineBytes)} downloaded · {(offlineRows ?? []).length} offline{' '}
+                      {(offlineRows ?? []).length === 1 ? 'song' : 'songs'} on this device
+                    </p>
+                  </div>
+                </>
+              )}
+            </div>
+            <Row
+              title="Share this app"
+              description="Copy a link friends can open to hear the shared cloud songs."
+              action={
+                <button type="button" className="btn btn-ghost h-9 px-3 text-xs" onClick={() => void shareApp()}>
+                  <Share2 size={13} aria-hidden="true" /> Share this app
+                </button>
+              }
+            />
+          </div>
         </div>
       </Section>
 

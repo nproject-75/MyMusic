@@ -1,0 +1,142 @@
+name: Desktop & Android build
+
+# Builds installable artifacts from the SAME Vite frontend build:
+#   - Windows (.msi/.exe NSIS) and Linux (.AppImage/.deb/.rpm) via Tauri 2
+#   - Android debug .apk via Capacitor 8 (fully synced from ../dist)
+#
+# Triggers: manual dispatch, or pushing a release tag (v*).
+# They intentionally do NOT run on ordinary pushes/PRs: the matrix is
+# heavy, and the PR test workflows already gate code correctness. The
+# first manual run doubles as compile verification of src-tauri/.
+#
+# Supabase config is injected at BUILD time from repository Variables
+# (Settings -> Secrets and variables -> Actions -> Variables):
+#   VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY
+# The anon key is public by design (RLS is the boundary). If unset, the
+# artifacts build in offline V1 mode. Desktop builds can additionally be
+# pointed at another project at runtime via MYMUSIC_SUPABASE_URL /
+# MYMUSIC_SUPABASE_ANON_KEY process env (see src-tauri/src/lib.rs).
+# NEVER add a service-role key here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      supabase_url:
+        description: "Optional one-off override: staging Supabase URL (empty = use repo Variable VITE_SUPABASE_URL)"
+        required: false
+        type: string
+        default: ""
+      supabase_anon_key:
+        description: "Optional one-off override: staging anon key (empty = use repo Variable VITE_SUPABASE_ANON_KEY). Anon key is public by design; prefer repo Variables for permanent config."
+        required: false
+        type: string
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+# Precedence: dispatch input (this run only) > repo Variable > empty
+# (= Offline V1 build). Tag builds use the repo Variables.
+env:
+  VITE_SUPABASE_URL: ${{ inputs.supabase_url || vars.VITE_SUPABASE_URL }}
+  VITE_SUPABASE_ANON_KEY: ${{ inputs.supabase_anon_key || vars.VITE_SUPABASE_ANON_KEY }}
+
+jobs:
+  desktop:
+    name: Tauri (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+          - platform: ubuntu-22.04
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Build Tauri bundle (.msi/.exe or .AppImage/.deb/.rpm)
+        run: npx tauri build --ci
+
+      - name: Upload desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mymusic-desktop-${{ matrix.platform }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/rpm/*.rpm
+
+  android:
+    name: Capacitor Android (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Capacitor 8's @capacitor/android library compiles with
+      # sourceCompatibility/targetCompatibility VERSION_21
+      # (node_modules/@capacitor/android/capacitor/build.gradle), so the
+      # Gradle build needs JDK 21 — with JDK 17 the "Assemble debug APK"
+      # step fails compiling :capacitor-android ("invalid source release: 21").
+      # Gradle 8.14.3 / AGP 8.13 run fine on JDK 21.
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK (platform 36, matching android/variables.gradle)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0 platform-tools"
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Build web app and sync into Capacitor Android project
+        run: |
+          npm run build
+          npx cap sync android
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Upload Android artifact (debug-signed, sideloadable)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mymusic-android-debug-apk
+          if-no-files-found: error
+          path: android/app/build/outputs/apk/debug/*.apk

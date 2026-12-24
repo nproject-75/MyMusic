@@ -1,17 +1,22 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
 import { db } from '../lib/db';
+import { fromCloudTrackId, publicCloudRowToTrack, publicStorageUrl } from '../lib/cloud/adapter';
 import {
   addTracksToPlaylist,
   deleteTrack,
   groupAlbums,
   groupArtists,
+  mergeUnifiedTracks,
   recordPlay,
   restoreTrack,
   recentlyPlayedTracks,
+  setFavoriteRef,
   toggleFavorite as toggleFavoriteRecord,
 } from '../lib/library';
+import { isCloudTrackRef } from '../lib/trackRef';
 import type { AlbumGroup, ArtistGroup, PlayRecord, Playlist, Track } from '../types';
+import { useCloudOptional } from './CloudProvider';
 import { useUI } from './UIProvider';
 import { useSettings } from './SettingsProvider';
 
@@ -44,11 +49,32 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const rawTracks = useLiveQuery(() => db.tracks.toArray(), []);
   const rawPlaylists = useLiveQuery(() => db.playlists.toArray(), []);
   const rawPlays = useLiveQuery(() => db.plays.orderBy('playedAt').toArray(), []);
+  const cloud = useCloudOptional();
+  const favoriteRefs = useLiveQuery(() => db.favorites.toArray(), []);
 
-  const tracks = useMemo(() => {
-    if (!rawTracks) return [];
-    return [...rawTracks].sort((a, b) => b.addedAt - a.addedAt);
-  }, [rawTracks]);
+  const cloudFavoriteRefs = useMemo(() => new Set((favoriteRefs ?? []).map((row) => row.ref)), [favoriteRefs]);
+  const offlineRefs = useLiveQuery(() => db.offlineTracks.toArray(), []);
+  const offlineRefSet = useMemo(() => new Set((offlineRefs ?? []).map((row) => row.ref)), [offlineRefs]);
+  const storageBaseUrl = cloud?.client?.storageBaseUrl ?? null;
+  const cloudTracks = useMemo(
+    () =>
+      (cloud?.publicRows ?? []).map((row) => {
+        const track = publicCloudRowToTrack(row);
+        return row.artwork_path && storageBaseUrl
+          ? { ...track, artworkUrl: publicStorageUrl(storageBaseUrl, row.artwork_path) }
+          : track;
+      }),
+    [cloud?.publicRows, storageBaseUrl],
+  );
+
+  // Unified library: on-device tracks + the cloud catalogue in one list,
+  // deduped by fingerprint (the local blob wins so playback works
+  // offline). Cloud rows are metadata only — audio is fetched lazily by
+  // the player, never for listing.
+  const tracks = useMemo(
+    () => mergeUnifiedTracks(rawTracks ?? [], cloudTracks, cloudFavoriteRefs, offlineRefSet),
+    [rawTracks, cloudTracks, cloudFavoriteRefs, offlineRefSet],
+  );
 
   const tracksById = useMemo(() => new Map(tracks.map((track) => [track.id, track])), [tracks]);
 
@@ -73,18 +99,64 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const recent = useMemo(() => recentlyPlayedTracks(tracks, plays, 100), [tracks, plays]);
   const totalDuration = useMemo(() => tracks.reduce((sum, track) => sum + track.duration, 0), [tracks]);
 
-  const isFavorite = useCallback((id: string) => Boolean(tracksById.get(id)?.favorite), [tracksById]);
+  const isFavorite = useCallback(
+    (id: string) => Boolean(tracksById.get(id)?.favorite) || cloudFavoriteRefs.has(id),
+    [tracksById, cloudFavoriteRefs],
+  );
 
   const toggleFavorite = useCallback(async (id: string) => {
     try {
+      // Cloud songs have no local row to flag; their likes live in the
+      // device-local favorites table keyed by ref.
+      if (isCloudTrackRef(id)) {
+        await setFavoriteRef(id, !isFavorite(id));
+        return;
+      }
       await toggleFavoriteRecord(id);
     } catch {
       toast({ variant: 'error', title: 'Could not update favourites', description: 'The song may have been deleted.' });
     }
-  }, [toast]);
+  }, [toast, isFavorite]);
 
   const requestDeleteTrack = useCallback(
     async (id: string) => {
+      // Cloud songs are removed from the shared catalogue, not this
+      // device. Owner-only; the row lookup also covers deduped entries
+      // when called with their `cloudRef`.
+      if (isCloudTrackRef(id)) {
+        const uuid = fromCloudTrackId(id);
+        const row = uuid ? cloud?.publicRows.find((entry) => entry.id === uuid) : undefined;
+        if (!cloud?.isOwner || !row) {
+          toast({ variant: 'error', title: 'Only the library owner can delete cloud songs' });
+          return;
+        }
+        const confirmed = await confirm({
+          title: 'Delete cloud song?',
+          description: `“${row.title}” will be removed from the cloud library for everyone, including its audio file. This cannot be undone.`,
+          confirmLabel: 'Delete from cloud',
+          tone: 'danger',
+        });
+        if (!confirmed) return;
+        try {
+          const result = await cloud.deletePublicTrack(row);
+          toast(
+            result.failedPaths.length > 0
+              ? {
+                  variant: 'error',
+                  title: 'Song removed, files left behind',
+                  description: 'The catalogue entry is gone, but some storage files could not be removed. You can retry deleting the song entry to clean up.',
+                }
+              : { variant: 'success', title: 'Cloud song deleted', description: `“${row.title}” was removed from the cloud library.` },
+          );
+        } catch (error) {
+          toast({
+            variant: 'error',
+            title: 'Cloud song could not be deleted',
+            description: error instanceof Error ? error.message : 'Please try again.',
+          });
+        }
+        return;
+      }
       const track = tracksById.get(id);
       if (!track) return;
       if (settings.confirmBeforeDelete) {
@@ -115,7 +187,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [confirm, settings.confirmBeforeDelete, toast, tracksById],
+    [confirm, settings.confirmBeforeDelete, toast, tracksById, cloud],
   );
 
   const addTracksToPlaylistAction = useCallback(
