@@ -88,7 +88,10 @@ everything can be applied in **one paste**:
 SQL Editor. Every row must say `ok` — it checks tables, RLS switches,
 policy counts, bucket flags/limits, and anon-denial privileges. Fix any
 `FAIL` row via the steps above and re-run verify (and bootstrap — it is
-idempotent).
+idempotent). Note: the Storage UI appends a unique suffix to policy names
+(e.g. `music_public_read 1q2q05_0`); `verify.sql` matches storage policies
+semantically — name prefix + command + roles + normalized expression — so
+suffixed names pass as long as the definitions are right.
 
 Do not apply the legacy private-sharing migrations (`20261223*.sql`) to
 the same project: they were removed from this branch, are archived on

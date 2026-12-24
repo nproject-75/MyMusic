@@ -15,7 +15,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   instead of aborting with 42501). Policy semantics unchanged; all
   migrations idempotent. `scripts/staging/bootstrap.sql` applies
   0001+0002+0003 in one paste, `scripts/staging/verify.sql` proves the
-  result row by row.
+  result row by row. Staging `verify.sql` validates storage policies
+  semantically (prefix + command + roles + normalized USING/WITH CHECK),
+  so policies created through the Storage UI (which appends a unique
+  suffix to names) verify correctly.
 - **Friend accounts (optional, `0002_friend_accounts.sql`)** — email +
   password sign-up with username profiles, own-rows sync tables
   (favorites/playlists with tombstones, listening history), friendships,

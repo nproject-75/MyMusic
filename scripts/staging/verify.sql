@@ -4,9 +4,27 @@
 -- Paste into Dashboard -> SQL Editor (or run via the Management API)
 -- AFTER applying scripts/staging/bootstrap.sql. Every row must say
 -- status = 'ok'. Run it after any re-apply or manual Storage-UI fix.
+-- Storage policies are matched SEMANTICALLY (name prefix + command +
+-- roles + whitespace/cast-normalized USING/WITH CHECK), because the
+-- Storage UI appends a unique suffix to policy names it creates.
+-- The two READ policies must additionally be unrestricted beyond the
+-- bucket condition (public bucket read; any-authenticated avatar read).
 -- Contains no secrets and changes nothing.
 -- =====================================================================
 
+with sp as (
+  -- storage.objects policies with normalized expressions: lowercased,
+  -- whitespace and ::text casts stripped, so substring checks are
+  -- insensitive to how PostgreSQL deparses the policy definitions.
+  select policyname,
+         cmd,
+         ('anon'::text = any (roles::text[])) as has_anon,
+         ('authenticated'::text = any (roles::text[])) as has_auth,
+         replace(regexp_replace(lower(coalesce(qual, '')), '\s+', '', 'g'), '::text', '') as nqual,
+         replace(regexp_replace(lower(coalesce(with_check, '')), '\s+', '', 'g'), '::text', '') as ncheck
+  from pg_policies
+  where schemaname = 'storage' and tablename = 'objects'
+)
 select 'cloud_tracks table exists' as check_name,
        case when to_regclass('public.cloud_tracks') is not null then 'ok' else 'FAIL' end as status,
        coalesce(to_regclass('public.cloud_tracks')::text, 'missing') as detail
@@ -85,19 +103,45 @@ select 'avatars bucket private',
        'public=' || coalesce(b.public::text, 'missing bucket')
 from (select public from storage.buckets where id = 'avatars') b
 union all
-select 'music storage.objects policies = 4',
-       case when n = 4 then 'ok' else 'FAIL' end,
-       'count=' || n || ' (music_public_read, music_owner_insert, music_owner_update, music_owner_delete)'
-from (select count(*) n from pg_policies
-      where schemaname = 'storage' and tablename = 'objects'
-        and policyname in ('music_public_read','music_owner_insert','music_owner_update','music_owner_delete')) s
+select 'music read: SELECT anon+authenticated, bucket=music',
+       case when exists (select 1 from sp where starts_with(policyname, 'music_public_read') and cmd = 'SELECT' and has_anon and has_auth and position('bucket_id=''music''' in nqual) > 0 and position('->>''role'')=''owner''' in nqual) = 0) then 'ok' else 'FAIL' end,
+       coalesce((select string_agg(policyname, ', ') from sp where starts_with(policyname, 'music_public_read') and cmd = 'SELECT' and has_anon and has_auth and position('bucket_id=''music''' in nqual) > 0 and position('->>''role'')=''owner''' in nqual) = 0), 'no policy matched')
+from (select 1 as one) dummy
 union all
-select 'avatars storage.objects policies = 4',
-       case when n = 4 then 'ok' else 'FAIL' end,
-       'count=' || n || ' (avatars_select/insert/update/delete)'
-from (select count(*) n from pg_policies
-      where schemaname = 'storage' and tablename = 'objects'
-        and policyname like 'avatars_%') s
+select 'music insert: INSERT authenticated owner-role + UUID path',
+       case when exists (select 1 from sp where starts_with(policyname, 'music_owner_insert') and cmd = 'INSERT' and has_auth and not has_anon and position('bucket_id=''music''' in ncheck) > 0 and position('->>''role'')=''owner''' in ncheck) > 0 and position('[0-9a-fa-f]{8}-[0-9a-fa-f]{4}-[0-9a-fa-f]{4}-[0-9a-fa-f]{4}-[0-9a-fa-f]{12}' in ncheck) > 0) then 'ok' else 'FAIL' end,
+       coalesce((select string_agg(policyname, ', ') from sp where starts_with(policyname, 'music_owner_insert') and cmd = 'INSERT' and has_auth and not has_anon and position('bucket_id=''music''' in ncheck) > 0 and position('->>''role'')=''owner''' in ncheck) > 0 and position('[0-9a-fa-f]{8}-[0-9a-fa-f]{4}-[0-9a-fa-f]{4}-[0-9a-fa-f]{4}-[0-9a-fa-f]{12}' in ncheck) > 0), 'no policy matched')
+from (select 1 as one) dummy
+union all
+select 'music update: UPDATE authenticated owner-role + UUID path',
+       case when exists (select 1 from sp where starts_with(policyname, 'music_owner_update') and cmd = 'UPDATE' and has_auth and not has_anon and position('bucket_id=''music''' in nqual) > 0 and position('->>''role'')=''owner''' in nqual) > 0 and position('bucket_id=''music''' in ncheck) > 0 and position('->>''role'')=''owner''' in ncheck) > 0 and position('[0-9a-fa-f]{8}-[0-9a-fa-f]{4}-[0-9a-fa-f]{4}-[0-9a-fa-f]{4}-[0-9a-fa-f]{12}' in ncheck) > 0) then 'ok' else 'FAIL' end,
+       coalesce((select string_agg(policyname, ', ') from sp where starts_with(policyname, 'music_owner_update') and cmd = 'UPDATE' and has_auth and not has_anon and position('bucket_id=''music''' in nqual) > 0 and position('->>''role'')=''owner''' in nqual) > 0 and position('bucket_id=''music''' in ncheck) > 0 and position('->>''role'')=''owner''' in ncheck) > 0 and position('[0-9a-fa-f]{8}-[0-9a-fa-f]{4}-[0-9a-fa-f]{4}-[0-9a-fa-f]{4}-[0-9a-fa-f]{12}' in ncheck) > 0), 'no policy matched')
+from (select 1 as one) dummy
+union all
+select 'music delete: DELETE authenticated owner-role',
+       case when exists (select 1 from sp where starts_with(policyname, 'music_owner_delete') and cmd = 'DELETE' and has_auth and not has_anon and position('bucket_id=''music''' in nqual) > 0 and position('->>''role'')=''owner''' in nqual) > 0) then 'ok' else 'FAIL' end,
+       coalesce((select string_agg(policyname, ', ') from sp where starts_with(policyname, 'music_owner_delete') and cmd = 'DELETE' and has_auth and not has_anon and position('bucket_id=''music''' in nqual) > 0 and position('->>''role'')=''owner''' in nqual) > 0), 'no policy matched')
+from (select 1 as one) dummy
+union all
+select 'avatars read: SELECT authenticated, bucket=avatars',
+       case when exists (select 1 from sp where starts_with(policyname, 'avatars_select') and cmd = 'SELECT' and has_auth and not has_anon and position('bucket_id=''avatars''' in nqual) > 0 and position('auth.uid()' in nqual) = 0) then 'ok' else 'FAIL' end,
+       coalesce((select string_agg(policyname, ', ') from sp where starts_with(policyname, 'avatars_select') and cmd = 'SELECT' and has_auth and not has_anon and position('bucket_id=''avatars''' in nqual) > 0 and position('auth.uid()' in nqual) = 0), 'no policy matched')
+from (select 1 as one) dummy
+union all
+select 'avatars insert: INSERT authenticated own-<uid>/ prefix',
+       case when exists (select 1 from sp where starts_with(policyname, 'avatars_insert') and cmd = 'INSERT' and has_auth and not has_anon and position('bucket_id=''avatars''' in ncheck) > 0 and position('starts_with(name,' in ncheck) > 0 and position('auth.uid()' in ncheck) > 0 and position('||''/''' in ncheck) > 0) then 'ok' else 'FAIL' end,
+       coalesce((select string_agg(policyname, ', ') from sp where starts_with(policyname, 'avatars_insert') and cmd = 'INSERT' and has_auth and not has_anon and position('bucket_id=''avatars''' in ncheck) > 0 and position('starts_with(name,' in ncheck) > 0 and position('auth.uid()' in ncheck) > 0 and position('||''/''' in ncheck) > 0), 'no policy matched')
+from (select 1 as one) dummy
+union all
+select 'avatars update: UPDATE authenticated own-<uid>/ prefix',
+       case when exists (select 1 from sp where starts_with(policyname, 'avatars_update') and cmd = 'UPDATE' and has_auth and not has_anon and position('bucket_id=''avatars''' in nqual) > 0 and position('starts_with(name,' in nqual) > 0 and position('auth.uid()' in nqual) > 0 and position('||''/''' in nqual) > 0 and position('bucket_id=''avatars''' in ncheck) > 0 and position('starts_with(name,' in ncheck) > 0 and position('auth.uid()' in ncheck) > 0 and position('||''/''' in ncheck) > 0) then 'ok' else 'FAIL' end,
+       coalesce((select string_agg(policyname, ', ') from sp where starts_with(policyname, 'avatars_update') and cmd = 'UPDATE' and has_auth and not has_anon and position('bucket_id=''avatars''' in nqual) > 0 and position('starts_with(name,' in nqual) > 0 and position('auth.uid()' in nqual) > 0 and position('||''/''' in nqual) > 0 and position('bucket_id=''avatars''' in ncheck) > 0 and position('starts_with(name,' in ncheck) > 0 and position('auth.uid()' in ncheck) > 0 and position('||''/''' in ncheck) > 0), 'no policy matched')
+from (select 1 as one) dummy
+union all
+select 'avatars delete: DELETE authenticated own-<uid>/ prefix',
+       case when exists (select 1 from sp where starts_with(policyname, 'avatars_delete') and cmd = 'DELETE' and has_auth and not has_anon and position('bucket_id=''avatars''' in nqual) > 0 and position('starts_with(name,' in nqual) > 0 and position('auth.uid()' in nqual) > 0 and position('||''/''' in nqual) > 0) then 'ok' else 'FAIL' end,
+       coalesce((select string_agg(policyname, ', ') from sp where starts_with(policyname, 'avatars_delete') and cmd = 'DELETE' and has_auth and not has_anon and position('bucket_id=''avatars''' in nqual) > 0 and position('starts_with(name,' in nqual) > 0 and position('auth.uid()' in nqual) > 0 and position('||''/''' in nqual) > 0), 'no policy matched')
+from (select 1 as one) dummy
 union all
 select 'anon denied on all 0002 tables',
        case when exists (
