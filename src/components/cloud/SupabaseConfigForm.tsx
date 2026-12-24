@@ -67,6 +67,8 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
         ok: false,
         reason: 'invalid-url',
         message: 'Enter a valid project URL first, e.g. https://<project-ref>.supabase.co',
+        status: null,
+        detail: 'Local URL check failed (no network call made)',
       });
       return;
     }
@@ -75,6 +77,8 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
         ok: false,
         reason: 'invalid-key-format',
         message: 'Enter the anon key above to test it. The test never stores or logs the key.',
+        status: null,
+        detail: 'No key entered (no network call made)',
       });
       return;
     }
@@ -141,6 +145,11 @@ export function SupabaseConfigForm({ onSaved }: { onSaved?: () => void }) {
           }
         >
           {testResult.ok ? 'PASS — ' : 'FAIL — '}{testResult.message}
+          {testResult.detail && (
+            <span className="mt-1 block text-xs opacity-80">
+              Exact: {testResult.detail}
+            </span>
+          )}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
