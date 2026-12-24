@@ -149,3 +149,47 @@ describe('resolvePlayableUrl — cloud tracks', () => {
     expect(entry.url).toContain(`/public/music/${UUID}.flac`);
   });
 });
+
+describe('resolvePlayableUrl — downloaded cloud tracks (offline cache)', () => {
+  const cloudTrack = makeTrack({ id: `cloud:${UUID}`, source: 'cloud', storagePath: `${UUID}.mp3` });
+
+  it('plays the cached blob with no network resolution at all', async () => {
+    const { cache, revoked } = fakeCache();
+    const resolveCloudUrl = vi.fn(async () => ({ url: 'https://should-not-be-used.invalid/a.mp3', expiresAt: 1 }));
+    const getCachedAudio = vi.fn(async () => blob);
+
+    const entry = await resolvePlayableUrl(cloudTrack, {
+      objectUrls: cache,
+      resolveCloudUrl,
+      getCachedAudio,
+    });
+
+    expect(entry.kind).toBe('local');
+    expect(entry.url).toMatch(/^blob:fake-/);
+    expect(resolveCloudUrl).not.toHaveBeenCalled();
+    entry.release();
+    expect(revoked).toEqual([entry.url]);
+  });
+
+  it('falls through to the cloud resolver on a cache miss', async () => {
+    const resolveCloudUrl = vi.fn(async () => ({ url: 'https://proj.supabase.co/stream/a.mp3', expiresAt: 999 }));
+    const getCachedAudio = vi.fn(async () => null);
+
+    const entry = await resolvePlayableUrl(cloudTrack, { resolveCloudUrl, getCachedAudio });
+
+    expect(entry.kind).toBe('cloud');
+    expect(entry.url).toContain('/stream/a.mp3');
+    expect(resolveCloudUrl).toHaveBeenCalledWith(UUID);
+  });
+
+  it('falls through when the cache lookup itself fails', async () => {
+    const resolveCloudUrl = vi.fn(async () => ({ url: 'https://proj.supabase.co/stream/a.mp3', expiresAt: 999 }));
+    const getCachedAudio = vi.fn(async () => {
+      throw new Error('cache unavailable');
+    });
+
+    const entry = await resolvePlayableUrl(cloudTrack, { resolveCloudUrl, getCachedAudio });
+    expect(entry.kind).toBe('cloud');
+    expect(entry.url).toContain('/stream/a.mp3');
+  });
+});

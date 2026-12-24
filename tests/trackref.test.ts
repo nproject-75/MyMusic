@@ -122,6 +122,26 @@ describe('mergeUnifiedTracks', () => {
     expect(merged.map((track) => track.title)).toEqual(['Paper Planes', 'Harbour', 'Aurora']);
   });
 
+  it('marks downloaded cloud songs offlineReady from the device cache set', () => {
+    const merged = mergeUnifiedTracks(
+      [localOther],
+      [cloudOnly, cloudAurora],
+      new Set(),
+      new Set([cloudOnly.id]),
+    );
+    const downloaded = merged.find((track) => track.id === cloudOnly.id);
+    expect(downloaded?.offlineReady).toBe(true);
+    // Not-downloaded cloud songs and local tracks stay unmarked.
+    expect(merged.find((track) => track.id === `cloud:${UUID}`)?.offlineReady).toBeFalsy();
+    expect(merged.find((track) => track.id === 'local:trk_other')?.offlineReady).toBeFalsy();
+  });
+
+  it('keeps an existing offlineReady flag when no cache set is passed', () => {
+    const preMarked = makeTrack({ ...cloudOnly, offlineReady: true });
+    const merged = mergeUnifiedTracks([], [preMarked]);
+    expect(merged[0]?.offlineReady).toBe(true);
+  });
+
   it('counts deduped entries in both source filters', () => {
     const merged = mergeUnifiedTracks([localAurora], [cloudAurora, cloudOnly]);
     const deduped = merged.find((track) => track.availableOffline) as (typeof merged)[number];

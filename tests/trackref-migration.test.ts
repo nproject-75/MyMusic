@@ -105,3 +105,59 @@ describe('Dexie v1 -> v2 TrackRef migration', () => {
     await second.close();
   });
 });
+
+/**
+ * Phase 7 Dexie v2 -> v3: the `offlineTracks` accounting table is added
+ * for device-downloaded cloud songs. Existing v2 data (tracks with
+ * local: refs, playlists, cloud likes) must survive untouched.
+ */
+async function seedV2Database(): Promise<void> {
+  const v2 = new Dexie(DB_NAME);
+  v2.version(2).stores({
+    tracks: 'id, fingerprint, album, artist, albumArtist, addedAt, lastPlayedAt, playCount, title',
+    files: 'id',
+    playlists: 'id, name, createdAt, updatedAt',
+    plays: '++id, trackId, playedAt',
+    settings: 'key',
+    favorites: 'ref',
+  });
+  await v2.open();
+  await v2.table('tracks').bulkPut([
+    makeTrack({ id: 'local:trk_aaa', title: 'Aurora', fingerprint: 'fp-a', favorite: true }),
+  ]);
+  await v2.table('files').bulkPut([{ id: 'local:trk_aaa', blob: new Blob(['audio-a']) }]);
+  await v2.table('playlists').bulkPut([
+    { id: 'pl_1', name: 'Mix', trackIds: ['local:trk_aaa', `cloud:${CLOUD_UUID}`], createdAt: 1, updatedAt: 2 },
+  ]);
+  await v2.table('favorites').bulkPut([{ ref: `cloud:${CLOUD_UUID}`, addedAt: 5 }]);
+  await v2.close();
+}
+
+describe('Dexie v2 -> v3 offline-cache migration', () => {
+  it('adds offlineTracks without touching existing v2 data', async () => {
+    await seedV2Database();
+    const db = new MyMusicDB(DB_NAME);
+    await db.open();
+
+    const tracks = await db.tracks.toArray();
+    expect(tracks.map((track) => track.id)).toEqual(['local:trk_aaa']);
+    expect(tracks[0]?.favorite).toBe(true);
+    expect((await db.files.get('local:trk_aaa'))?.blob.size).toBeGreaterThan(0);
+    expect((await db.playlists.get('pl_1'))?.trackIds).toEqual(['local:trk_aaa', `cloud:${CLOUD_UUID}`]);
+    expect(await db.favorites.get(`cloud:${CLOUD_UUID}`)).toBeTruthy();
+
+    // The new table exists and is usable for download accounting.
+    expect(await db.offlineTracks.count()).toBe(0);
+    await db.offlineTracks.put({
+      ref: `cloud:${CLOUD_UUID}`,
+      cacheKey: 'https://proj.supabase.co/storage/v1/object/public/music/x.mp3',
+      sizeBytes: 1234,
+      title: 'Downloaded',
+      addedAt: 10,
+      lastUsedAt: 10,
+    });
+    expect((await db.offlineTracks.get(`cloud:${CLOUD_UUID}`))?.sizeBytes).toBe(1234);
+
+    await db.close();
+  });
+});

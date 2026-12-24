@@ -1,6 +1,6 @@
 # MyMusic cloud setup (owner-public library)
 
-This sets up the simple Phase 2 model:
+This sets up the hybrid cloud model:
 
 - **You (the owner)** log in with an email magic link (Settings → Owner login)
   and are the only account allowed to write.
@@ -100,8 +100,9 @@ capacitor://localhost/**
 
 ## 6. Verify
 
-- Visitors (signed out) see the read-only **Cloud library** section on the
-  All Songs page once rows exist — no account or prompt.
+- Visitors (signed out) see the cloud songs merged into the unified
+  **All Songs** list (look for the cloud badge) once rows exist — no
+  account or prompt. The **Cloud** source filter isolates them.
 - Anonymous read check (optional, from a terminal):
 
   ```bash
@@ -115,3 +116,76 @@ capacitor://localhost/**
   put songs here that you are happy for anyone with the link to stream.
   Object paths are unguessable UUIDs, but they are listed on purpose via
   the public catalogue — do not store private songs in this bucket.
+
+## 7. Environment variables
+
+| Variable | Required | Where it comes from |
+| --- | --- | --- |
+| `VITE_SUPABASE_URL` | only for cloud mode | Project URL (Settings → API), e.g. `https://<ref>.supabase.co` |
+| `VITE_SUPABASE_ANON_KEY` | only for cloud mode | **anon public** key (Settings → API) — never the service-role key |
+| `VITE_SUPABASE_OWNER_USER_ID` | optional | Your auth user UUID; a UI hint so owner controls show before the JWT claim refreshes. The app fails closed when unset, and RLS remains the real boundary. |
+
+Resolution order per field (highest first): runtime injection
+(`window.__MYMUSIC_ENV__`, used by the Tauri shell) → values saved under
+MyMusic → Settings → “Supabase project (this device)” → build-time
+`VITE_SUPABASE_*` env vars. Both URL **and** anon key are required for
+cloud mode; with either missing the app simply runs fully local.
+
+Free-plan notes: the project gates the free tier well for a personal
+catalogue, but inactive projects pause — a paused project surfaces as a
+readable “cloud unavailable or paused” message in the app, never a crash.
+Keep the 50 MiB per-file cap in mind (enforced client-side and by the
+bucket).
+
+## 8. Deploy to Vercel
+
+1. Push the repo to GitHub and import it in
+   [Vercel](https://vercel.com/new) (framework preset: **Vite**).
+2. Build settings auto-detect, but confirm: **Build Command**
+   `npm run build`, **Output Directory** `dist`, **Install Command**
+   `npm ci`.
+3. Add the env vars from §7 under **Settings → Environment Variables**
+   (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, optional
+   `VITE_SUPABASE_OWNER_USER_ID`) for Production (and Preview if wanted).
+4. In Supabase → **Authentication → URL Configuration**, add your Vercel
+   origin (e.g. `https://your-app.vercel.app/**`) to the redirect URLs
+   so owner magic links land back in the app.
+5. Deploy. The SPA needs no rewrite rules: `vite-plugin-pwa`’s service
+   worker serves the precached shell for navigations (offline included).
+   If you ever serve `dist/` without the SW, add a catch-all rewrite to
+   `/index.html` yourself.
+
+## 9. Deploy to Netlify
+
+1. Import the repo in [Netlify](https://app.netlify.com/start)
+   (**Add new site → Import an existing project**).
+2. Build settings: **Build command** `npm run build`,
+   **Publish directory** `dist`.
+3. Add the env vars from §7 under **Site configuration → Environment
+   variables**.
+4. Add a `public/_redirects` file with a single line so deep links and
+   reloads serve the SPA shell:
+
+   ```text
+   /*    /index.html   200
+   ```
+
+   (With the service worker active this is only a fallback for first
+   loads and non-SW clients.)
+5. Add your Netlify origin (`https://your-site.netlify.app/**`) to the
+   Supabase redirect URLs (§8.4), then deploy.
+
+## 10. Troubleshooting
+
+- **“Cloud library couldn’t be loaded” banner** — project paused,
+  wrong URL/key, or offline. The local (device) library keeps working;
+  check §7 values and the project status in the Supabase Dashboard.
+- **Owner controls never appear** — you are not signed in as the owner,
+  or your JWT predates the `app_metadata` change. Sign out/in again
+  (step 3.3), or set `VITE_SUPABASE_OWNER_USER_ID`.
+- **Magic link opens the site but owner login doesn’t complete** — the
+  origin is missing from Authentication → URL Configuration redirect
+  URLs (§5 / §8.4).
+- **Uploads denied** — expected for non-owners by design (RLS). For the
+  owner, confirm `app_metadata.role = 'owner'` on the auth user and that
+  the session is fresh.

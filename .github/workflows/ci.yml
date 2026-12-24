@@ -92,3 +92,27 @@ jobs:
             echo ""
             echo "Node $(node --version) · npm $(npm --version)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  cloud-rls:
+    name: Cloud RLS behavioural tests (local PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install test dependencies
+        run: pip install pgserver "psycopg[binary]"
+
+      # Real-PostgreSQL proof that anon / non-owner cannot write the
+      # public catalogue or its storage bucket (no Supabase credentials
+      # involved — the server is throwaway and local).
+      - name: Anon-denial RLS matrix for 0001_init.sql
+        run: python3 tests/database/test_cloud_rls.py
