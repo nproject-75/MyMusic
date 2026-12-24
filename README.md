@@ -1,7 +1,7 @@
 # MyMusic
 
 [![CI](https://github.com/nproject-75/MyMusic/actions/workflows/ci.yml/badge.svg)](https://github.com/nproject-75/MyMusic/actions/workflows/ci.yml)
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-mymusic--karn20.vercel.app-8b5cf6)](https://mymusic-karn20.vercel.app)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-my--music--virid.vercel.app-8b5cf6)](https://my-music-virid.vercel.app)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A private, offline-first music library with an optional shared cloud catalogue. Import the
