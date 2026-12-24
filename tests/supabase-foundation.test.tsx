@@ -40,7 +40,7 @@ function CloudProbe() {
 }
 
 const ownerSession: AuthSession = {
-  user: { id: OWNER_ID, email: 'owner@example.test' },
+  user: { id: OWNER_ID, email: 'owner@example.test', app_metadata: { role: 'owner' } },
   access_token: 'test-access-token',
 };
 
@@ -110,7 +110,7 @@ describe('App rendering with and without cloud config', () => {
   });
 
   it('renders the local app with Supabase config present', async () => {
-    stubCloudConfig();
+    stubCloudConfig('http://127.0.0.1:9');
     render(
       <MemoryRouter initialEntries={['/']}>
         <App />
@@ -119,10 +119,14 @@ describe('App rendering with and without cloud config', () => {
 
     expect(await screen.findByText('Your music, beautifully yours.')).toBeTruthy();
     expect((await screen.findAllByText('Cloud V2 Mode')).length).toBeGreaterThan(0);
-    // Visitors never see a login prompt in the main UI; owner sign-in
-    // lives discreetly in Settings (Owner login, magic link).
-    expect(screen.queryByRole('link', { name: /sign in/i })).toBeNull();
-  });
+    // Visitor regression: signed out, full architecture-B experience
+    // with NO login wall/blocking prompt — the only account affordance
+    // is the subtle TopBar "Sign in" pill (optional accounts).
+    const signIn = await screen.findByRole('link', { name: /sign in/i }, { timeout: 6000 });
+    expect(signIn.getAttribute('title')).toBe(
+      'Optional — sync your likes & playlists across devices',
+    );
+  }, 15000);
 
   it('exposes disabled cloud state when signed out without config', async () => {
     stubNoCloudConfig();
@@ -163,11 +167,12 @@ describe('App rendering with and without cloud config', () => {
     );
   }, 10000);
 
-  it('marks only the configured owner user as owner', async () => {
+  it('marks only the app_metadata owner claim as owner (fail-closed)', async () => {
     // An invalid URL keeps CloudProvider's real client null (no network),
-    // while the fake AuthProvider session exercises the owner derivation.
+    // while the fake AuthProvider session (app_metadata.role = 'owner')
+    // exercises owner derivation. No env fallback: only the server-set
+    // JWT claim counts (fail-closed).
     stubCloudConfig('not-a-url');
-    vi.stubEnv('VITE_SUPABASE_OWNER_USER_ID', OWNER_ID);
     render(
       <AuthProvider clientOverride={fakeOwnerAuthClient()}>
         <CloudProvider>

@@ -35,9 +35,9 @@ export interface CloudContextValue {
   /** Current auth session, or null while signed out / in offline mode. */
   session: AuthSession | null;
   /**
-   * True when the session JWT carries app_metadata.role = 'owner' (the
-   * claim migration 0001_init.sql trusts), or — as a legacy fallback —
-   * when the user matches VITE_SUPABASE_OWNER_USER_ID. UI hint only;
+   * True ONLY when the session JWT carries app_metadata.role = 'owner'
+   * (the claim migration 0001_init.sql trusts). Fail-closed: user_metadata
+   * claims, email addresses and env vars never grant owner. UI hint only;
    * Postgres RLS remains the authorization boundary.
    */
   isOwner: boolean;
@@ -80,27 +80,34 @@ export function useCloud(): CloudContextValue {
   return ctx;
 }
 
-export function CloudProvider({ children }: { children: ReactNode }) {
+export function CloudProvider({
+  children,
+  clientOverride,
+}: {
+  children: ReactNode;
+  /** Test seam (mirrors AuthProvider.clientOverride): inject a fake
+   *  CloudClient instead of resolving the real Supabase client. */
+  clientOverride?: CloudClient | null;
+}) {
   const auth = useAuthOptional();
   const clientRef = useRef<CloudClient | null | undefined>(undefined);
   if (clientRef.current === undefined) {
-    try {
-      clientRef.current = getCloudClient();
-    } catch {
-      clientRef.current = null;
+    if (clientOverride !== undefined) {
+      clientRef.current = clientOverride;
+    } else {
+      try {
+        clientRef.current = getCloudClient();
+      } catch {
+        clientRef.current = null;
+      }
     }
   }
   const client = clientRef.current;
   const session = auth?.session ?? null;
-  const sessionUserId = session?.user.id ?? auth?.user?.id ?? null;
   const isCloudEnabled = auth ? auth.configured : client !== null;
-  const configuredOwnerUserId =
-    typeof import.meta.env.VITE_SUPABASE_OWNER_USER_ID === 'string'
-      ? import.meta.env.VITE_SUPABASE_OWNER_USER_ID.trim()
-      : '';
-  const isOwner =
-    session?.user.app_metadata?.role === 'owner' ||
-    Boolean(sessionUserId && configuredOwnerUserId && sessionUserId === configuredOwnerUserId);
+  // Fail-closed owner detection: ONLY the server-set app_metadata claim
+  // counts. user_metadata is user-editable and must never grant owner.
+  const isOwner = session?.user.app_metadata?.role === 'owner';
 
   const [publicRows, setPublicRows] = useState<PublicCloudTrackRow[]>([]);
   const [publicStatus, setPublicStatus] = useState<PublicCloudStatus>('idle');

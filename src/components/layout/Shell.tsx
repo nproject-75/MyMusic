@@ -8,15 +8,22 @@ import AlbumDetailPage from '../../pages/AlbumDetailPage';
 import AlbumsPage from '../../pages/AlbumsPage';
 import ArtistDetailPage from '../../pages/ArtistDetailPage';
 import ArtistsPage from '../../pages/ArtistsPage';
+import ForgotPasswordPage from '../../pages/ForgotPasswordPage';
+import FriendsPage from '../../pages/FriendsPage';
 import HomePage from '../../pages/HomePage';
 import LibraryPage from '../../pages/LibraryPage';
 import LikedPage from '../../pages/LikedPage';
+import LoginPage from '../../pages/LoginPage';
 import NotFoundPage from '../../pages/NotFoundPage';
 import PlaylistDetailPage from '../../pages/PlaylistDetailPage';
 import PlaylistsPage from '../../pages/PlaylistsPage';
+import ProfilePage from '../../pages/ProfilePage';
 import RecentPage from '../../pages/RecentPage';
 import SettingsPage from '../../pages/SettingsPage';
+import SignupPage from '../../pages/SignupPage';
 import SongsPage from '../../pages/SongsPage';
+import UpdatePasswordPage from '../../pages/UpdatePasswordPage';
+import { RequireAuth } from '../cloud/AuthGuards';
 import { PlayerBar } from '../player/PlayerBar';
 import { ShortcutsDialog } from '../ui/ShortcutsDialog';
 import { AmbientBackground } from './AmbientBackground';
@@ -122,6 +129,29 @@ export function Shell() {
                 <Route path="/liked" element={<LikedPage />} />
                 <Route path="/recent" element={<RecentPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
+                {/* Optional friend-account routes (migration 0002).
+                    Public catalogue + local library routes above stay
+                    ungated — visitors never need an account. */}
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/signup" element={<SignupPage />} />
+                <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                <Route path="/update-password" element={<UpdatePasswordPage />} />
+                <Route
+                  path="/profile"
+                  element={
+                    <RequireAuth>
+                      <ProfilePage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/friends"
+                  element={
+                    <RequireAuth>
+                      <FriendsPage />
+                    </RequireAuth>
+                  }
+                />
                 <Route path="*" element={<NotFoundPage />} />
               </Routes>
               </ErrorBoundary>

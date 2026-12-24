@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { humanizeSupabaseError } from '../../lib/cloud/errors';
 import { useAuth } from '../../state/AuthProvider';
-import { useCloudOptional } from '../../state/CloudProvider';
 
 const inputClass =
   'w-full rounded-xl bg-surface px-4 py-2.5 text-sm text-ink shadow-glass outline-none placeholder:text-dim focus:ring-2 focus:ring-accent';
@@ -16,13 +15,15 @@ const inputClass =
  */
 export function OwnerLogin() {
   const auth = useAuth();
-  const cloud = useCloudOptional();
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isOwner = cloud?.isOwner ?? auth.session?.user.app_metadata?.role === 'owner';
+  // Fail-closed: ONLY the server-set JWT claim app_metadata.role =
+  // 'owner' counts (same derivation as CloudProvider.isOwner). A
+  // user_metadata claim or a matching email grants nothing.
+  const isOwner = auth.session?.user.app_metadata?.role === 'owner';
 
   const sendMagicLink = async (event: FormEvent) => {
     event.preventDefault();

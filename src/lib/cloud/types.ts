@@ -1,4 +1,5 @@
-/** Shared shapes for the Supabase cloud layer (architecture B). */
+/** Shared shapes for the Supabase cloud layer (architecture B core +
+ *  the optional friend-account foundation from migration 0002). */
 
 /**
  * Owner-public catalogue row (public.cloud_tracks, migration 0001_init.sql).
@@ -19,6 +20,43 @@ export interface PublicCloudTrackRow {
   artwork_path: string | null;
   created_at: string;
 }
+
+/**
+ * Friend-account profile row (public.profiles, migration
+ * 0002_friend_accounts.sql). `avatar_url` stores the OBJECT PATH inside
+ * the private `avatars` bucket (e.g. `<uid>/avatar-123.png`), not a URL:
+ * display always goes through createSignedUrl (see profileService), so
+ * avatars never leak a permanent public link.
+ */
+export interface FriendProfile {
+  id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+}
+
+export type FriendRequestStatus = 'pending' | 'accepted' | 'declined';
+
+/** public.friend_requests row (migration 0002): from_id sent it, to_id
+ *  is the only user allowed to respond (RLS + respond_request RPC). */
+export interface FriendRequestRow {
+  id: string;
+  from_id: string;
+  to_id: string;
+  status: FriendRequestStatus;
+  created_at: string;
+  responded_at: string | null;
+}
+
+/** A friend request joined with the other party's profile. */
+export interface FriendRequestWithProfile extends FriendRequestRow {
+  counterpart: FriendProfile;
+}
+
+/** Outcome of the respond_request() RPC (migration 0002). 'blocked'
+ *  means a block existed in either direction: the friendship was
+ *  severed and the request declined instead of accepted. */
+export type RespondRequestOutcome = 'accepted' | 'declined' | 'blocked';
 
 /**
  * Minimal structural client used by cloud services. The real Supabase

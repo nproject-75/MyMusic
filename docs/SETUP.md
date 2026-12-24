@@ -126,7 +126,7 @@ capacitor://localhost/**
 | --- | --- | --- |
 | `VITE_SUPABASE_URL` | only for cloud mode | Project URL (Settings → API), e.g. `https://<ref>.supabase.co` |
 | `VITE_SUPABASE_ANON_KEY` | only for cloud mode | **anon public** key (Settings → API) — never the service-role key |
-| `VITE_SUPABASE_OWNER_USER_ID` | optional | Your auth user UUID; a UI hint so owner controls show before the JWT claim refreshes. The app fails closed when unset, and RLS remains the real boundary. |
+| — | — | Owner detection has **no env fallback**: only the server-set JWT claim `app_metadata.role = 'owner'` counts (fail-closed; `user_metadata` never grants owner). RLS remains the real boundary. |
 
 Resolution order per field (highest first): runtime injection
 (`window.__MYMUSIC_ENV__`, used by the Tauri shell) → values saved under
@@ -148,8 +148,8 @@ bucket).
    `npm run build`, **Output Directory** `dist`, **Install Command**
    `npm ci`.
 3. Add the env vars from §7 under **Settings → Environment Variables**
-   (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, optional
-   `VITE_SUPABASE_OWNER_USER_ID`) for Production (and Preview if wanted).
+   (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) for Production
+   (and Preview if wanted).
 4. In Supabase → **Authentication → URL Configuration**, add your Vercel
    origin (e.g. `https://your-app.vercel.app/**`) to the redirect URLs
    so owner magic links land back in the app.
@@ -185,7 +185,8 @@ bucket).
   check §7 values and the project status in the Supabase Dashboard.
 - **Owner controls never appear** — you are not signed in as the owner,
   or your JWT predates the `app_metadata` change. Sign out/in again
-  (step 3.3), or set `VITE_SUPABASE_OWNER_USER_ID`.
+  (step 3.3). Owner detection is fail-closed on that JWT claim only —
+  no env var or email match grants it.
 - **Magic link opens the site but owner login doesn’t complete** — the
   origin is missing from Authentication → URL Configuration redirect
   URLs (§5 / §8.4).
