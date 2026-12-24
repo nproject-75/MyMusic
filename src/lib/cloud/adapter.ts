@@ -62,6 +62,7 @@ export function publicCloudRowToTrack(row: PublicCloudTrackRow): Track {
   const fileName = row.storage_path.split('/').pop() || row.storage_path;
   return {
     id: toCloudTrackId(row.id),
+    storagePath: row.storage_path,
     title: row.title,
     artist: row.artist,
     album: row.album,

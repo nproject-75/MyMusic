@@ -46,6 +46,11 @@ export interface Track {
   cloudRef?: string;
   /** Deduped entries only: the cloud song also plays from the local blob offline. */
   availableOffline?: boolean;
+  /**
+   * Public-catalogue tracks only: the `music` bucket object key, so the
+   * playback resolver can build the public-read stream URL directly.
+   */
+  storagePath?: string;
 }
 
 /** Audio payloads live in a separate table so the UI never loads them in bulk. */

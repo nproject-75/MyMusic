@@ -26,6 +26,7 @@ import { cn, formatTime } from '../../lib/utils';
 import { useLibrary } from '../../state/LibraryProvider';
 import { usePlayer } from '../../state/PlayerProvider';
 import { useUI } from '../../state/UIProvider';
+import { CloudBufferingIndicator } from './CloudBufferingIndicator';
 import { LyricsPanel } from './LyricsPanel';
 import { QueueList } from './QueueList';
 import { SleepTimerMenu } from './SleepTimerMenu';
@@ -131,6 +132,7 @@ export function NowPlayingOverlay() {
                     <button type="button" onClick={openAlbum} className="mt-0.5 block w-full max-w-full truncate text-center text-xs text-ink/45 hover:text-ink/70 lg:text-left">
                       {track.album}
                     </button>
+                    <CloudBufferingIndicator className="mt-1.5 text-white/60" />
                   </div>
                   <button
                     type="button"
