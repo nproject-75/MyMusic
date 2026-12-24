@@ -24,6 +24,19 @@ PWA build remains the primary target; shells add no app logic.
   JDK 17 while Capacitor 8 targets Java 21 — fixed to JDK 21
   (see the workflow comment). Local checks here: Tauri icons generated
   from `public/icons/icon-512.png`, `cap sync` succeeded, configs parse.
+- **Fresh V2-baked test build (recommended way to get a cloud-ready
+  artifact):** set repo **Variables** once (Settings → Secrets and
+  variables → Actions → Variables: `VITE_SUPABASE_URL`,
+  `VITE_SUPABASE_ANON_KEY` = *staging* values), then Actions →
+  *Desktop & Android build* → Run workflow (branch
+  `arena/b65dac41-mymusic`); optionally pass `supabase_url` /
+  `supabase_anon_key` dispatch inputs for a one-off override (inputs win
+  over Variables for that run only). Pushing a `v*` tag builds with the
+  Variables. Download artifacts from the run page; the AppImage then
+  boots straight into Cloud V2 Mode (badge in sidebar/Settings confirms
+  the source). With neither input nor Variable set, builds intentionally
+  produce Offline V1 artifacts — launch those with `MYMUSIC_SUPABASE_*`
+  env (see staging checklist §F) or enter values in Settings.
 - **Local desktop:** `npm run tauri dev` / `npm run tauri build`
   (needs Rust + platform WebKitGTK/WebView2 deps).
 - **Local Android:** `npm run cap:sync`, then open `android/` in Android

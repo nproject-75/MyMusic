@@ -22,7 +22,7 @@ import {
 } from '../src/lib/cloud/uploadQueue';
 import { fileSizeLimitError, friendlyUploadError, hslToHex, uploadCloudTrack } from '../src/lib/cloud/uploadService';
 import { validateUsername, sanitizeUsername } from '../src/lib/cloud/username';
-import { resolveSupabaseConfig, getSupabaseConfig } from '../src/lib/runtimeConfig';
+import { resolveSupabaseConfig, getSupabaseConfig, describeConfig } from '../src/lib/runtimeConfig';
 
 /* ------------------------------------------------------------------ */
 /* Fake cloud client                                                   */
@@ -564,6 +564,33 @@ describe('runtime config resolution (native shells + build-time)', () => {
     expect(resolveSupabaseConfig({ supabaseUrl: '  ', supabaseAnonKey: 42 }, { url: '', anonKey: null })).toEqual({
       url: null, anonKey: null, source: 'none',
     });
+  });
+
+  it('Settings-saved local config beats build-time but loses to runtime injection', () => {
+    expect(
+      resolveSupabaseConfig(undefined, { url: 'https://build.example', anonKey: 'build-key' },
+        { supabaseUrl: 'https://local.example', supabaseAnonKey: 'local-key' }),
+    ).toEqual({ url: 'https://local.example', anonKey: 'local-key', source: 'local' });
+    expect(
+      resolveSupabaseConfig({ supabaseUrl: 'https://runtime.example', supabaseAnonKey: 'runtime-key' },
+        { url: 'https://build.example', anonKey: 'build-key' },
+        { supabaseUrl: 'https://local.example', supabaseAnonKey: 'local-key' }),
+    ).toEqual({ url: 'https://runtime.example', anonKey: 'runtime-key', source: 'window' });
+    expect(describeConfig({ url: 'https://local.example', anonKey: 'k', source: 'local' }).reason).toMatch(/Settings/);
+  });
+
+  it('describeConfig reports Cloud V2 with source, or Offline V1 with the exact missing piece', () => {
+    const cloud = describeConfig({ url: 'https://x.co', anonKey: 'k', source: 'window' });
+    expect(cloud.mode).toBe('cloud-v2');
+    expect(cloud.reason).toMatch(/runtime/);
+    const neither = describeConfig({ url: null, anonKey: null, source: 'none' });
+    expect(neither.mode).toBe('offline-v1');
+    expect(neither.reason).toMatch(/MYMUSIC_SUPABASE_URL/);
+    expect(neither.reason).toMatch(/MYMUSIC_SUPABASE_ANON_KEY/);
+    const noKey = describeConfig({ url: 'https://x.co', anonKey: null, source: 'build' });
+    expect(noKey.mode).toBe('offline-v1');
+    expect(noKey.reason).toMatch(/anon key missing/);
+    expect(noKey.reason).not.toMatch(/URL missing/);
   });
 
   it('getSupabaseConfig reads window.__MYMUSIC_ENV__ when a shell injects it', () => {

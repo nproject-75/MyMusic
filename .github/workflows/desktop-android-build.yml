@@ -20,6 +20,17 @@ name: Desktop & Android build
 
 on:
   workflow_dispatch:
+    inputs:
+      supabase_url:
+        description: "Optional one-off override: staging Supabase URL (empty = use repo Variable VITE_SUPABASE_URL)"
+        required: false
+        type: string
+        default: ""
+      supabase_anon_key:
+        description: "Optional one-off override: staging anon key (empty = use repo Variable VITE_SUPABASE_ANON_KEY). Anon key is public by design; prefer repo Variables for permanent config."
+        required: false
+        type: string
+        default: ""
   push:
     tags:
       - "v*"
@@ -27,9 +38,11 @@ on:
 permissions:
   contents: read
 
+# Precedence: dispatch input (this run only) > repo Variable > empty
+# (= Offline V1 build). Tag builds use the repo Variables.
 env:
-  VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
-  VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+  VITE_SUPABASE_URL: ${{ inputs.supabase_url || vars.VITE_SUPABASE_URL }}
+  VITE_SUPABASE_ANON_KEY: ${{ inputs.supabase_anon_key || vars.VITE_SUPABASE_ANON_KEY }}
 
 jobs:
   desktop:

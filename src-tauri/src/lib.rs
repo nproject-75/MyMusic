@@ -31,7 +31,15 @@ pub fn run() {
                             "supabaseUrl": url,
                             "supabaseAnonKey": anon_key,
                         });
-                        let script = format!("window.__MYMUSIC_ENV__ = {payload};");
+                        // Also dispatch an event: this setup() eval can land
+                        // AFTER the frontend bundle first evaluated, and the
+                        // web app listens for 'mymusic:env-ready' to re-resolve
+                        // config and switch from Offline V1 to Cloud V2 without
+                        // a restart. (src/main.rs is only the entry point.)
+                        let script = format!(
+                            "window.__MYMUSIC_ENV__ = {payload}; \
+                             window.dispatchEvent(new Event('mymusic:env-ready'));"
+                        );
                         let _ = window.eval(&script);
                     }
                 }

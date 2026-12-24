@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from '../src/state/AuthProvider';
 import { RequireAuth } from '../src/components/cloud/AuthGuards';
+import { CloudModeBadge } from '../src/components/cloud/CloudModeBadge';
+import { SupabaseConfigForm } from '../src/components/cloud/SupabaseConfigForm';
+import { UIProvider } from '../src/state/UIProvider';
 import ForgotPasswordPage from '../src/pages/ForgotPasswordPage';
 import UpdatePasswordPage from '../src/pages/UpdatePasswordPage';
 import type { CloudClient } from '../src/lib/cloud/types';
@@ -160,5 +163,42 @@ describe('AuthProvider + RequireAuth', () => {
     await waitFor(() => expect(screen.getByText('login page')).toBeTruthy());
     expect(fake.auth.updateUser).toHaveBeenCalledWith({ password: 'newpass1' });
     expect(fake.auth.signOut).toHaveBeenCalled();
+  });
+
+  it('mode badge shows Offline V1 Fallback with the missing-env reason when unconfigured', async () => {
+    render(
+      <AuthProvider clientOverride={null}>
+        <CloudModeBadge variant="card" />
+      </AuthProvider>,
+    );
+    await waitFor(() => expect(screen.getByText('Offline V1 Fallback')).toBeTruthy());
+    expect(screen.getAllByText(/MYMUSIC_SUPABASE_URL/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/AppImage/).length).toBeGreaterThan(0);
+  });
+
+  it('Settings form saves URL+anon key to localStorage and notifies (no reload in test)', async () => {
+    localStorage.clear();
+    const onSaved = vi.fn();
+    render(
+      <UIProvider>
+        <SupabaseConfigForm onSaved={onSaved} />
+      </UIProvider>,
+    );
+    fireEvent.change(screen.getByLabelText('Supabase project URL'), { target: { value: 'https://staging.example.co' } });
+    fireEvent.change(screen.getByLabelText('Anon key (public)'), { target: { value: 'test-anon-key-123456' } });
+    fireEvent.click(screen.getByText('Save on this device'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const stored = JSON.parse(localStorage.getItem('mymusic-supabase-config') ?? '{}') as { url?: string };
+    expect(stored.url).toBe('https://staging.example.co');
+    localStorage.clear();
+  });
+
+  it('mode badge shows Cloud V2 Mode when a client is configured', async () => {
+    render(
+      <AuthProvider clientOverride={fakeAuthClient(true)} cloudClientOverride={fakeCloudClient()}>
+        <CloudModeBadge />
+      </AuthProvider>,
+    );
+    await waitFor(() => expect(screen.getByText('Cloud V2 Mode')).toBeTruthy());
   });
 });

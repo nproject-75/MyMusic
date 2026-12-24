@@ -21,11 +21,21 @@ import {
 } from '../lib/cloud/sharingService';
 import type { CloudClient, CloudTrackRow, SharedTrackRow } from '../lib/cloud/types';
 import type { Track } from '../types';
-import { useAuthOptional } from './AuthProvider';
+import { useAuthOptional, type AuthSession } from './AuthProvider';
 
 interface CloudContextValue {
   /** True once a session lookup has settled (signed-out counts as ready). */
   ready: boolean;
+  /** True when a complete Supabase URL + anon-key config resolved to a client. */
+  isCloudEnabled: boolean;
+  /** Current auth session, or null while signed out / in offline mode. */
+  session: AuthSession | null;
+  /**
+   * True only when the signed-in user matches the optionally configured
+   * VITE_SUPABASE_OWNER_USER_ID. This is a UI hint and fails closed when
+   * unset; Postgres RLS remains the authorization boundary.
+   */
+  isOwner: boolean;
   client: CloudClient | null;
   ownRows: CloudTrackRow[];
   sharedRows: SharedTrackRow[];
@@ -63,6 +73,16 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     }
   }
   const client = clientRef.current;
+  const session = auth?.session ?? null;
+  const sessionUserId = session?.user.id ?? auth?.user?.id ?? null;
+  const isCloudEnabled = auth ? auth.configured : client !== null;
+  const configuredOwnerUserId =
+    typeof import.meta.env.VITE_SUPABASE_OWNER_USER_ID === 'string'
+      ? import.meta.env.VITE_SUPABASE_OWNER_USER_ID.trim()
+      : '';
+  const isOwner = Boolean(
+    sessionUserId && configuredOwnerUserId && sessionUserId === configuredOwnerUserId,
+  );
 
   const [ownRows, setOwnRows] = useState<CloudTrackRow[]>([]);
   const [sharedRows, setSharedRows] = useState<SharedTrackRow[]>([]);
@@ -175,6 +195,9 @@ export function CloudProvider({ children }: { children: ReactNode }) {
   const value = useMemo<CloudContextValue>(
     () => ({
       ready,
+      isCloudEnabled,
+      session,
+      isOwner,
       client,
       ownRows,
       sharedRows,
@@ -186,7 +209,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       logCloudPlay,
       toggleFavorite,
     }),
-    [ready, client, ownRows, sharedRows, tracksById, favoriteIds, refresh, resolvePlaybackUrl, invalidatePlayback, logCloudPlay, toggleFavorite],
+    [ready, isCloudEnabled, session, isOwner, client, ownRows, sharedRows, tracksById, favoriteIds, refresh, resolvePlaybackUrl, invalidatePlayback, logCloudPlay, toggleFavorite],
   );
 
   return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>;

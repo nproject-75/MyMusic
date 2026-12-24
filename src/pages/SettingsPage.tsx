@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { PageHeader } from '../components/layout/PageHeader';
+import { CloudModeBadge } from '../components/cloud/CloudModeBadge';
+import { SupabaseConfigForm } from '../components/cloud/SupabaseConfigForm';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { useStorageInfo } from '../hooks/useStorageInfo';
 import {
@@ -150,6 +152,22 @@ export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-7">
       <PageHeader eyebrow="Preferences" title="Settings" subtitle="Everything is stored locally in this browser. Nothing leaves your device." />
+      <div className="mt-6">
+        <CloudModeBadge variant="card" />
+      </div>
+      <section className="mt-6 rounded-3xl bg-surface p-4 shadow-glass" aria-label="Supabase project for this device">
+        <h2 className="text-sm font-semibold">Supabase project (this device)</h2>
+        <p className="mb-3 mt-1 text-xs leading-relaxed text-dim">
+          Point this install at your staging project without rebuilding — no environment variables needed.
+        </p>
+        <SupabaseConfigForm
+          onSaved={() => {
+            // Reload so every provider (auth/cloud/player) re-resolves with
+            // the newly saved config, whichever mode we saved/cleared from.
+            window.setTimeout(() => window.location.reload(), 600);
+          }}
+        />
+      </section>
 
       <Section title="Appearance" description="Choose how MyMusic looks. Dark is the default for late-night listening." icon={<Moon size={16} />}>
         <div className="grid gap-2 sm:grid-cols-3">

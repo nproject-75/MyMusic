@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { getSupabase } from '../lib/cloud/client';
+import { getConfigDiagnostic, type ConfigDiagnostic } from '../lib/runtimeConfig';
 import { validateUsername } from '../lib/cloud/username';
 import type { FriendProfile } from '../lib/cloud/types';
 import { getMyProfile } from '../lib/cloud/profileService';
@@ -19,10 +20,27 @@ export interface AuthUser {
   email?: string;
 }
 
+/**
+ * The subset of a Supabase session this app needs. Token fields are
+ * optional so lightweight test doubles remain valid; the real Supabase
+ * client supplies them.
+ */
+export interface AuthSession {
+  user: AuthUser;
+  access_token?: string;
+  refresh_token?: string;
+  expires_at?: number;
+  token_type?: string;
+}
+
 interface AuthContextValue {
   configured: boolean;
+  /** Exact cloud-mode diagnostic for the UI status badge (V2 vs Offline V1 + reason). */
+  configDiagnostic: ConfigDiagnostic;
   /** True while the initial session lookup is running. */
   loading: boolean;
+  /** Current Supabase session, or null while signed out / offline. */
+  session: AuthSession | null;
   user: AuthUser | null;
   profile: FriendProfile | null;
   signUp: (args: { email: string; password: string; username: string; displayName: string }) => Promise<{ needsEmailConfirmation: boolean }>;
@@ -55,9 +73,9 @@ export function useAuthOptional(): AuthContextValue | null {
 
 interface MinimalAuthClient {
   auth: {
-    getSession: () => Promise<{ data: { session: { user: AuthUser } | null } }>;
+    getSession: () => Promise<{ data: { session: AuthSession | null } }>;
     onAuthStateChange: (
-      cb: (event: string, session: { user: AuthUser } | null) => void,
+      cb: (event: string, session: AuthSession | null) => void,
     ) => { data: { subscription: { unsubscribe: () => void } } };
     signUp: (args: unknown) => Promise<{ data: { session: unknown }; error: { message: string } | null }>;
     signInWithPassword: (args: { email: string; password: string }) => Promise<{ error: { message: string } | null }>;
@@ -86,6 +104,8 @@ export function AuthProvider({
   // build-time env, so "configured" simply means a client exists.
   const configured = supabase !== null;
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [envTick, setEnvTick] = useState(0);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [profile, setProfile] = useState<FriendProfile | null>(null);
   const [loading, setLoading] = useState(Boolean(supabase));
@@ -122,15 +142,17 @@ export function AuthProvider({
       .getSession()
       .then(({ data }) => {
         if (!alive) return;
+        setSession(data.session ?? null);
         setUser(data.session?.user ?? null);
         setLoading(false);
       })
       .catch(() => {
         if (alive) setLoading(false);
       });
-    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+    const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
-      setUser(session?.user ?? null);
+      setSession(nextSession ?? null);
+      setUser(nextSession?.user ?? null);
       setLoading(false);
     });
     return () => {
@@ -138,6 +160,30 @@ export function AuthProvider({
       data.subscription.unsubscribe();
     };
   }, [supabase]);
+
+  // Native-shell runtime injection (Tauri lib.rs eval) can land AFTER the
+  // first render evaluated getSupabase() as null. While unconfigured (and
+  // not test-overridden), re-resolve on the shell's 'mymusic:env-ready'
+  // event plus a short bounded poll, so launching the AppImage WITH
+  // MYMUSIC_SUPABASE_* env switches V1 -> V2 without a restart. envTick is
+  // referenced in render below via configDiagnostic's dependency.
+  const overrideActive = clientOverride !== undefined;
+  useEffect(() => {
+    if (overrideActive || configured) return;
+    const bump = () => setEnvTick((t) => t + 1);
+    window.addEventListener('mymusic:env-ready', bump);
+    let tries = 0;
+    const iv = window.setInterval(() => {
+      tries += 1;
+      bump();
+      if (tries >= 10) window.clearInterval(iv);
+    }, 1000);
+    return () => {
+      window.removeEventListener('mymusic:env-ready', bump);
+      window.clearInterval(iv);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overrideActive, configured]);
 
   useEffect(() => {
     setProfile(null);
@@ -179,6 +225,7 @@ export function AuthProvider({
   const signOut = useCallback(async () => {
     if (!supabase) return;
     await supabase.auth.signOut();
+    setSession(null);
     setUser(null);
     setPasswordRecovery(false);
     setProfile(null);
@@ -232,17 +279,28 @@ export function AuthProvider({
     }
     // The auth user is gone server-side; clear the local session too.
     await supabase.auth.signOut().catch(() => undefined);
+    setSession(null);
     setUser(null);
     setPasswordRecovery(false);
     setProfile(null);
   }, [supabase]);
 
+  const configDiagnostic = useMemo<ConfigDiagnostic>(() => {
+    void envTick; // re-resolve when a shell injects env after first render
+    const diagnostic = getConfigDiagnostic();
+    if (configured && diagnostic.mode === 'offline-v1') {
+      return { ...diagnostic, mode: 'cloud-v2', reason: 'Supabase client configured (injected/override client).' };
+    }
+    return diagnostic;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [configured, envTick]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
-      configured, loading, user, profile, signUp, signIn, signOut, refreshProfile,
+      configured, configDiagnostic, loading, session, user, profile, signUp, signIn, signOut, refreshProfile,
       passwordRecovery, resetPassword, updatePassword, deleteAccount,
     }),
-    [configured, loading, user, profile, signUp, signIn, signOut, refreshProfile, passwordRecovery, resetPassword, updatePassword, deleteAccount],
+    [configured, configDiagnostic, loading, session, user, profile, signUp, signIn, signOut, refreshProfile, passwordRecovery, resetPassword, updatePassword, deleteAccount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

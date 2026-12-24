@@ -5,8 +5,32 @@
 > for a **separate staging Supabase project**. Never run it against the
 > production project. Placeholders only — never commit real keys/tokens.
 
+## ⚡ Quickstart — the 2 commands (CachyOS/Linux, staging)
+
+```bash
+# 1) Bootstrap the staging project (link + migrations 01–08 + function
+#    deploy + ALLOWED_ORIGINS + .env.local). Idempotent; add --dry-run
+#    to preview. Needs: supabase CLI installed + logged in.
+BOOTSTRAP_CONFIRM_STAGING=1 \
+SUPABASE_PROJECT_REF=<staging-ref> \
+STAGING_ANON_KEY=<staging-anon-key> \
+WEB_ORIGIN=https://<your-app-origin> \
+  ./scripts/bootstrap-staging.sh
+
+# 2) Launch the AppImage in Cloud V2 mode (or: open app -> Settings ->
+#    paste the same two values under "Supabase project (this device)").
+MYMUSIC_SUPABASE_URL="https://<staging-ref>.supabase.co" \
+MYMUSIC_SUPABASE_ANON_KEY="<staging-anon-key>" \
+  ./MyMusic*.AppImage
+```
+
+Then confirm the sidebar badge says **Cloud V2 Mode** and work through
+M1–M10 below. Fresh V2-baked artifacts: see "Fresh V2 test build" in
+`docs/v2/packaging.md` (repo Variables or dispatch inputs).
+
 Helper artifacts:
 
+- `scripts/bootstrap-staging.sh` — one-command staging bootstrap above.
 - `scripts/staging/verify.sql` — read-only queries for the SQL Editor
   (or `psql <staging-url>`), each with its expected result inline.
 - `scripts/verify-staging.sh` — local pre-flight (migration files present,
@@ -87,3 +111,87 @@ tester initials per row; attach failure notes/screenshots to PR #3.
 - [ ] Tester/date: ____________  Staging ref last-4: _______
 
 Only then: merge PR #3, repeat A–C against production with fresh eyes.
+
+## E. Copy-paste commands (CLI path — fill placeholders, staging only)
+
+```bash
+# E1. Link ONLY the staging project (check config.toml has no ref after)
+supabase link --project-ref <staging-ref>
+
+# E2. Apply migrations 01–08 in filename order
+supabase db push
+# (SQL Editor alternative: open each supabase/migrations/202612231200*.sql
+#  file in order, paste whole file, Run, confirm no errors, next file.)
+
+# E3. Edge Function: deploy + set the WEB origin allowlist secret.
+#     Native shell origins (tauri.localhost, capacitor://localhost,
+#     https://localhost) are built into the function — do NOT add them here.
+supabase functions deploy playback-url
+supabase secrets set ALLOWED_ORIGINS="https://<your-app-origin>"
+supabase secrets list   # names only — confirms presence, never values
+
+# E4. Verify SQL (needs the staging Postgres connection string from
+#     Dashboard -> Project Settings -> Database; or paste the file into
+#     the SQL Editor instead):
+psql "<staging-connection-string>" -f scripts/staging/verify.sql
+#     Expect: 2 private buckets, 45 policies, FREE app_config values,
+#     authenticated_can_expire_directly = false.
+
+# E5. Local pre-flight + live function probe (anon key is public-by-design;
+#     do not export the service-role key anywhere):
+export STAGING_URL="https://<staging-ref>.supabase.co"
+export STAGING_ANON_KEY="<staging-anon-key>"
+export ALLOWED_ORIGIN="https://<your-app-origin>"
+./scripts/verify-staging.sh
+```
+
+**Auth redirect URLs** (Dashboard → Authentication → URL Configuration;
+Site URL = `https://<your-app-origin>`), add all that apply:
+
+```text
+http://localhost:5173/**
+https://<your-app-origin>/**
+https://tauri.localhost/update-password
+http://tauri.localhost/update-password
+capacitor://localhost/update-password
+https://localhost/update-password
+```
+
+## F. Launching the Linux AppImage in Cloud V2 mode (CachyOS verified path)
+
+The CI AppImage is built **without** repo Variables by default, so it
+boots in Offline V1 mode. Point it at staging at launch time — no
+rebuild needed (Tauri `lib.rs` injects `MYMUSIC_SUPABASE_*` env into
+`window.__MYMUSIC_ENV__`; the app re-resolves and switches to V2):
+
+```bash
+chmod +x ./MyMusic*.AppImage        # once, after download
+MYMUSIC_SUPABASE_URL="https://<staging-ref>.supabase.co" \
+MYMUSIC_SUPABASE_ANON_KEY="<staging-anon-key>" \
+  ./MyMusic*.AppImage
+```
+
+Or via the wrapper script (reads `.env.local` `VITE_SUPABASE_*` values
+if the `MYMUSIC_*` vars are unset; key is never printed):
+
+```bash
+./scripts/run-appimage-v2.sh ~/Downloads/MyMusic_x64.AppImage
+```
+
+**Verify V2 activated:** sidebar badge must read **Cloud V2 Mode**
+(Settings → cloud card shows the exact config source). If it still says
+Offline V1 Fallback, the card names the missing piece — URL and/or anon
+key. The login screen then appears under the Cloud nav section.
+
+Optional desktop launcher (`~/.local/share/applications/mymusic-v2.desktop`,
+edit the two values + path):
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=MyMusic (Cloud V2)
+Exec=env MYMUSIC_SUPABASE_URL=https://<staging-ref>.supabase.co MYMUSIC_SUPABASE_ANON_KEY=<staging-anon-key> /home/<you>/Downloads/MyMusic_x64.AppImage
+Icon=multimedia-audio-player
+Categories=AudioVideo;Player;
+Terminal=false
+```

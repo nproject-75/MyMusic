@@ -22,6 +22,7 @@ import { cn, formatDurationLong } from '../../lib/utils';
 import { useLibrary } from '../../state/LibraryProvider';
 import { useSettings } from '../../state/SettingsProvider';
 import { useAuthOptional } from '../../state/AuthProvider';
+import { CloudModeBadge } from '../cloud/CloudModeBadge';
 import { useUI } from '../../state/UIProvider';
 
 const PRIMARY_NAV = [
@@ -230,6 +231,9 @@ function SidebarContent({
       </nav>
 
       <div className="border-t border-line p-3">
+        <div className={collapsed ? 'mb-1' : 'mb-2'}>
+          <CloudModeBadge collapsed={collapsed} />
+        </div>
         {!collapsed && (
           <div className="mb-2 rounded-xl border border-line bg-surface px-3 py-2">
             <div className="flex items-center gap-2 text-[11px] font-medium text-dim">
