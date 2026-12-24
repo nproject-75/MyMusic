@@ -25,6 +25,21 @@ export function SourceBadge({ track, className }: { track: Track; className?: st
     );
   }
 
+  if (track.offlineReady && sourceOf(track) === 'cloud') {
+    return (
+      <span
+        className={cn(
+          'inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-px text-[10px] font-medium text-emerald-300',
+          className,
+        )}
+        title="Downloaded on this device — plays offline"
+      >
+        <Cloud size={11} aria-hidden="true" />
+        Offline ready
+      </span>
+    );
+  }
+
   if (sourceOf(track) === 'cloud') {
     return (
       <span

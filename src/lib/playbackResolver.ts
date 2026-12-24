@@ -93,6 +93,11 @@ export interface PlaybackResolverDeps {
   loadLocalBlob?: (ref: string) => Promise<Blob | undefined>;
   /** Resolve a cloud uuid to a stream URL (CloudProvider.resolvePlaybackUrl). */
   resolveCloudUrl?: (uuid: string) => Promise<{ url: string; expiresAt: number }>;
+  /**
+   * Phase 7: return the downloaded offline blob for a cloud track, if any.
+   * Checked before any network resolution so saved songs play offline.
+   */
+  getCachedAudio?: (track: Track) => Promise<Blob | null>;
   /** Drop a cached cloud URL before a single retry (signed-URL rotation). */
   invalidateCloudUrl?: (uuid: string) => void;
   /** Supabase storage base URL, for direct public-catalogue URLs. */
@@ -102,6 +107,20 @@ export interface PlaybackResolverDeps {
 }
 
 const noop = () => undefined;
+
+function blobEntry(cache: RefCountedObjectUrls, ref: string, blob: Blob): ResolvedPlayableUrl {
+  const url = cache.acquire(ref, blob);
+  let released = false;
+  return {
+    url,
+    kind: 'local',
+    release: () => {
+      if (released) return;
+      released = true;
+      cache.release(ref);
+    },
+  };
+}
 
 /** Public Storage URLs never expire; match CloudProvider's convention. */
 const PUBLIC_URL_TTL_MS = 24 * 60 * 60 * 1000;
@@ -119,18 +138,15 @@ export async function resolvePlayableUrl(
         'The audio file is missing from browser storage. Re-import this song to restore playback.',
       );
     }
-    const cache = deps.objectUrls ?? localObjectUrls;
-    const url = cache.acquire(track.id, blob);
-    let released = false;
-    return {
-      url,
-      kind: 'local',
-      release: () => {
-        if (released) return;
-        released = true;
-        cache.release(track.id);
-      },
-    };
+    return blobEntry(deps.objectUrls ?? localObjectUrls, track.id, blob);
+  }
+
+  // Downloaded cloud songs play from the Cache API blob — no network.
+  if (deps.getCachedAudio) {
+    const cached = await deps.getCachedAudio(track).catch(() => null);
+    if (cached) {
+      return blobEntry(deps.objectUrls ?? localObjectUrls, track.id, cached);
+    }
   }
 
   const uuid = cloudUuidOf(track.id);

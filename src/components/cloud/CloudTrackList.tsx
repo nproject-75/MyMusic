@@ -1,5 +1,6 @@
 import { Heart, Play } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { formatBytes, formatTime } from '../../lib/utils';
 import { usePlayer } from '../../state/PlayerProvider';
 import type { Track } from '../../types';
@@ -28,6 +29,7 @@ export function CloudTrackList({
   renderActions?: (track: Track) => ReactNode;
 }) {
   const player = usePlayer();
+  const online = useOnlineStatus();
   if (items.length === 0) return null;
 
   const playFrom = (index: number) => {
@@ -50,12 +52,13 @@ export function CloudTrackList({
         {items.map((item, index) => {
           const { track } = item;
           const isCurrent = player.currentTrackId === track.id;
+          const offlineBlocked = !online && !track.offlineReady;
           return (
             <li
               key={track.id}
               className={`group grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-surface sm:grid-cols-[28px_minmax(0,1fr)_80px_190px] ${
                 isCurrent ? 'bg-surface' : ''
-              }`}
+              } ${offlineBlocked ? 'opacity-55' : ''}`}
             >
               <button
                 type="button"
@@ -67,12 +70,15 @@ export function CloudTrackList({
                 <Play size={13} className="hidden fill-current group-hover:block" />
               </button>
               <div className="flex min-w-0 items-center gap-3">
-                <Artwork blob={track.artwork ?? null} seed={track.id} alt={track.title} className="h-10 w-10" rounded="rounded-lg" sizeHint="small" />
+                <Artwork blob={track.artwork ?? null} url={track.artworkUrl} seed={track.id} alt={track.title} className="h-10 w-10" rounded="rounded-lg" sizeHint="small" />
                 <div className="min-w-0">
                   <p className={`truncate text-sm font-medium ${isCurrent ? 'text-accent' : 'text-ink'}`}>{track.title}</p>
                   <p className="flex items-center gap-1.5 truncate text-xs text-dim">
                     <span className="min-w-0 truncate">{item.subtitle ?? `${track.artist} · ${track.album}`}</span>
                     <SourceBadge track={track} />
+                    {offlineBlocked && (
+                      <span className="shrink-0 text-[10px] font-medium text-amber-300">Offline — not available</span>
+                    )}
                   </p>
                 </div>
               </div>

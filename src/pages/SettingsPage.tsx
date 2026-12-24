@@ -15,6 +15,7 @@ import {
   Upload,
   Wifi,
 } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState } from 'react';
 import { PageHeader } from '../components/layout/PageHeader';
 import { CloudModeBadge } from '../components/cloud/CloudModeBadge';
@@ -33,7 +34,10 @@ import {
   parsePlaylistExport,
   safeFileName,
 } from '../lib/backup';
+import { audioCacheCapBytes } from '../lib/cacheLimits';
+import { db } from '../lib/db';
 import { clearHistory } from '../lib/library';
+import { evictToFit } from '../lib/offlineCache';
 import { appShareUrl, buildShareMessage, copyTextToClipboard } from '../lib/share';
 import { requestPersistentStorage } from '../lib/storage';
 import { sourceOf } from '../lib/trackRef';
@@ -43,6 +47,8 @@ import { useLibrary } from '../state/LibraryProvider';
 import { useSettings } from '../state/SettingsProvider';
 import { useUI } from '../state/UIProvider';
 import type { ThemeMode } from '../types';
+
+const OFFLINE_CAP_OPTIONS = [100, 250, 500, 1000];
 
 const THEMES: { value: ThemeMode; label: string; icon: typeof Sun; description: string }[] = [
   { value: 'dark', label: 'Dark', icon: Moon, description: 'Studio black' },
@@ -67,6 +73,19 @@ export default function SettingsPage() {
   const audioBytes = localTracks.reduce((sum, track) => sum + track.fileSize, 0);
   const cloudRows = cloud?.publicRows ?? [];
   const cloudBytes = cloudRows.reduce((sum, row) => sum + row.file_size, 0);
+  const offlineRows = useLiveQuery(() => db.offlineTracks.toArray(), []);
+  const offlineBytes = (offlineRows ?? []).reduce((sum, row) => sum + row.sizeBytes, 0);
+
+  const changeOfflineCap = async (mb: number) => {
+    await update({ offlineAudioCapMb: mb });
+    const evicted = await evictToFit(0, audioCacheCapBytes(mb));
+    if (evicted.length > 0) {
+      ui.toast({
+        title: 'Offline songs removed',
+        description: `${evicted.length} downloaded ${evicted.length === 1 ? 'song was' : 'songs were'} removed to fit the new ${mb} MB limit (least recently played first).`,
+      });
+    }
+  };
 
   const shareApp = async () => {
     const url = appShareUrl();
@@ -342,6 +361,30 @@ export default function SettingsPage() {
                     Read-only: cloud songs stream over the network and aren’t stored in this browser. Likes and
                     playlists you add for them are kept on this device only.
                   </p>
+                  <div className="mt-3 border-t border-line/60 pt-3">
+                    <label className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-dim">
+                      <span>Offline download limit</span>
+                      <select
+                        value={settings.offlineAudioCapMb}
+                        onChange={(event) => void changeOfflineCap(Number(event.target.value))}
+                        className="h-9 rounded-lg border border-line bg-surface px-2 text-[12px] text-ink outline-none transition-colors hover:border-line-strong"
+                        aria-label="Offline download limit"
+                      >
+                        {!OFFLINE_CAP_OPTIONS.includes(settings.offlineAudioCapMb) && (
+                          <option value={settings.offlineAudioCapMb}>{settings.offlineAudioCapMb} MB</option>
+                        )}
+                        {OFFLINE_CAP_OPTIONS.map((mb) => (
+                          <option key={mb} value={mb}>
+                            {mb} MB
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <p className="mt-1.5 text-[11px] text-faint">
+                      {formatBytes(offlineBytes)} downloaded · {(offlineRows ?? []).length} offline{' '}
+                      {(offlineRows ?? []).length === 1 ? 'song' : 'songs'} on this device
+                    </p>
+                  </div>
                 </>
               )}
             </div>

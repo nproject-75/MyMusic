@@ -4,6 +4,8 @@ import { cn, initials } from '../../lib/utils';
 
 interface ArtworkProps {
   blob?: Blob | null;
+  /** Remote artwork URL (cloud tracks); used when no local blob exists. The service worker caches these stale-while-revalidate. */
+  url?: string | null;
   seed: string;
   alt?: string;
   className?: string;
@@ -20,6 +22,7 @@ interface ArtworkProps {
  */
 export function Artwork({
   blob,
+  url: remoteUrl,
   seed,
   alt = '',
   className,
@@ -28,7 +31,8 @@ export function Artwork({
   showInitials = false,
   sizeHint = 'normal',
 }: ArtworkProps) {
-  const url = useObjectUrl(blob);
+  const blobUrl = useObjectUrl(blob);
+  const url = blobUrl ?? remoteUrl ?? undefined;
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) {
     hash = (hash << 5) - hash + seed.charCodeAt(i);

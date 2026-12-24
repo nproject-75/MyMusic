@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { AppSettings, AudioFileRow, PlayRecord, Playlist, Track } from '../types';
+import { DEFAULT_AUDIO_CACHE_CAP_MB } from './cacheLimits';
 import { normalizeTrackRef } from './trackRef';
 
 export const DB_NAME = 'mymusic';
@@ -16,6 +17,22 @@ export interface FavoriteRefRow {
   ref: string;
 }
 
+/**
+ * A cloud song downloaded for offline playback (Phase 7). The audio bytes
+ * live in the Cache API under `cacheKey`; this row is the accounting
+ * record for size + LRU eviction.
+ */
+export interface OfflineTrackRow {
+  /** TrackRef (`cloud:<uuid>`). */
+  ref: string;
+  /** Cache API key the audio Response is stored under (the public URL). */
+  cacheKey: string;
+  sizeBytes: number;
+  title: string;
+  addedAt: number;
+  lastUsedAt: number;
+}
+
 export class MyMusicDB extends Dexie {
   tracks!: Table<Track, string>;
   files!: Table<AudioFileRow, string>;
@@ -25,6 +42,8 @@ export class MyMusicDB extends Dexie {
   /** Likes for cloud tracks, which have no local track row to flag. Local
    *  likes stay on the track row's `favorite` flag (migrated with its id). */
   favorites!: Table<FavoriteRefRow, string>;
+  /** Cloud songs downloaded into the audio cache for offline playback. */
+  offlineTracks!: Table<OfflineTrackRow, string>;
 
   constructor(name = DB_NAME) {
     super(name);
@@ -78,6 +97,17 @@ export class MyMusicDB extends Dexie {
           await tx.table('plays').bulkPut(plays.map((play) => ({ ...play, trackId: normalizeTrackRef(play.trackId) })));
         }
       });
+    // Phase 7 (smart offline caching): device-downloaded cloud songs are
+    // accounted in `offlineTracks`; the audio bytes live in the Cache API.
+    this.version(3).stores({
+      tracks: 'id, fingerprint, album, artist, albumArtist, addedAt, lastPlayedAt, playCount, title',
+      files: 'id',
+      playlists: 'id, name, createdAt, updatedAt',
+      plays: '++id, trackId, playedAt',
+      settings: 'key',
+      favorites: 'ref',
+      offlineTracks: 'ref, addedAt, lastUsedAt',
+    });
   }
 }
 
@@ -88,6 +118,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sidebarCollapsed: false,
   resumeOnStart: true,
   confirmBeforeDelete: true,
+  offlineAudioCapMb: DEFAULT_AUDIO_CACHE_CAP_MB,
 };
 
 let settingsCache: AppSettings | null = null;

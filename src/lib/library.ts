@@ -347,6 +347,7 @@ export function mergeUnifiedTracks(
   localTracks: Track[],
   cloudTracks: Track[],
   cloudFavoriteRefs: ReadonlySet<string> = new Set(),
+  offlineRefs: ReadonlySet<string> = new Set(),
 ): Track[] {
   const localByFingerprint = new Map<string, Track>();
   for (const track of localTracks) {
@@ -366,6 +367,7 @@ export function mergeUnifiedTracks(
         ...cloudTrack,
         source: 'cloud',
         favorite: cloudTrack.favorite || cloudFavoriteRefs.has(cloudTrack.id),
+        offlineReady: cloudTrack.offlineReady || offlineRefs.has(cloudTrack.id),
       });
     }
   }

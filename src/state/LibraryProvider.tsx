@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
 import { db } from '../lib/db';
-import { fromCloudTrackId, publicCloudRowToTrack } from '../lib/cloud/adapter';
+import { fromCloudTrackId, publicCloudRowToTrack, publicStorageUrl } from '../lib/cloud/adapter';
 import {
   addTracksToPlaylist,
   deleteTrack,
@@ -53,15 +53,27 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const favoriteRefs = useLiveQuery(() => db.favorites.toArray(), []);
 
   const cloudFavoriteRefs = useMemo(() => new Set((favoriteRefs ?? []).map((row) => row.ref)), [favoriteRefs]);
-  const cloudTracks = useMemo(() => (cloud?.publicRows ?? []).map(publicCloudRowToTrack), [cloud?.publicRows]);
+  const offlineRefs = useLiveQuery(() => db.offlineTracks.toArray(), []);
+  const offlineRefSet = useMemo(() => new Set((offlineRefs ?? []).map((row) => row.ref)), [offlineRefs]);
+  const storageBaseUrl = cloud?.client?.storageBaseUrl ?? null;
+  const cloudTracks = useMemo(
+    () =>
+      (cloud?.publicRows ?? []).map((row) => {
+        const track = publicCloudRowToTrack(row);
+        return row.artwork_path && storageBaseUrl
+          ? { ...track, artworkUrl: publicStorageUrl(storageBaseUrl, row.artwork_path) }
+          : track;
+      }),
+    [cloud?.publicRows, storageBaseUrl],
+  );
 
   // Unified library: on-device tracks + the cloud catalogue in one list,
   // deduped by fingerprint (the local blob wins so playback works
   // offline). Cloud rows are metadata only — audio is fetched lazily by
   // the player, never for listing.
   const tracks = useMemo(
-    () => mergeUnifiedTracks(rawTracks ?? [], cloudTracks, cloudFavoriteRefs),
-    [rawTracks, cloudTracks, cloudFavoriteRefs],
+    () => mergeUnifiedTracks(rawTracks ?? [], cloudTracks, cloudFavoriteRefs, offlineRefSet),
+    [rawTracks, cloudTracks, cloudFavoriteRefs, offlineRefSet],
   );
 
   const tracksById = useMemo(() => new Map(tracks.map((track) => [track.id, track])), [tracks]);

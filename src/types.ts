@@ -51,6 +51,10 @@ export interface Track {
    * playback resolver can build the public-read stream URL directly.
    */
   storagePath?: string;
+  /** Cloud tracks only: downloaded into the device audio cache (Phase 7). */
+  offlineReady?: boolean;
+  /** Cloud tracks only: public artwork object URL, when the row has artwork. */
+  artworkUrl?: string;
 }
 
 /** Audio payloads live in a separate table so the UI never loads them in bulk. */
@@ -81,6 +85,8 @@ export interface AppSettings {
   sidebarCollapsed: boolean;
   resumeOnStart: boolean;
   confirmBeforeDelete: boolean;
+  /** Cap (MB) for downloaded cloud audio in the offline cache (Phase 7). */
+  offlineAudioCapMb: number;
 }
 
 export type RepeatMode = 'off' | 'all' | 'one';

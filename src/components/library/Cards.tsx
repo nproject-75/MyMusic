@@ -23,6 +23,7 @@ export function AlbumCard({ album, className }: { album: AlbumGroup; className?:
         <Link to={`/albums/${album.id}`} className="block" aria-label={`${album.title} by ${album.artist}`}>
           <Artwork
             blob={album.artwork}
+            url={album.tracks.find((track) => track.artworkUrl)?.artworkUrl}
             seed={`${album.title} ${album.artist}`}
             alt={`${album.title} artwork`}
             className="aspect-square w-full shadow-art transition-transform duration-500 group-hover:scale-[1.02]"

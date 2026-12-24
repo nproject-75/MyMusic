@@ -26,6 +26,7 @@ import {
   type QueueState,
 } from '../lib/queue';
 import { fromCloudTrackId, isCloudTrackId } from '../lib/cloud/adapter';
+import { getCachedCloudAudio } from '../lib/offlineCache';
 import { resolvePlayableUrl, type PlaybackResolverDeps } from '../lib/playbackResolver';
 import { useCloudOptional } from './CloudProvider';
 import { clamp } from '../lib/utils';
@@ -406,6 +407,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         storageBaseUrl: active?.client?.storageBaseUrl ?? null,
         resolveCloudUrl: active ? (uuid) => active.resolvePlaybackUrl(uuid) : undefined,
         invalidateCloudUrl: active ? (uuid) => active.invalidatePlayback(uuid) : undefined,
+        getCachedAudio: active?.client
+          ? (track) => getCachedCloudAudio(track, active.client!.storageBaseUrl)
+          : undefined,
       };
     };
 
