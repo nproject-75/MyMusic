@@ -1,11 +1,13 @@
 import {
   Check,
+  Cloud,
   Database,
   Download,
   HardDrive,
   Info,
   Laptop,
   Moon,
+  Share2,
   ShieldCheck,
   Smartphone,
   Sun,
@@ -32,8 +34,11 @@ import {
   safeFileName,
 } from '../lib/backup';
 import { clearHistory } from '../lib/library';
+import { appShareUrl, buildShareMessage, copyTextToClipboard } from '../lib/share';
 import { requestPersistentStorage } from '../lib/storage';
+import { sourceOf } from '../lib/trackRef';
 import { formatBytes, formatDate } from '../lib/utils';
+import { useCloudOptional } from '../state/CloudProvider';
 import { useLibrary } from '../state/LibraryProvider';
 import { useSettings } from '../state/SettingsProvider';
 import { useUI } from '../state/UIProvider';
@@ -55,7 +60,31 @@ export default function SettingsPage() {
   const [requesting, setRequesting] = useState(false);
   const backupInput = useRef<HTMLInputElement | null>(null);
   const playlistInput = useRef<HTMLInputElement | null>(null);
-  const audioBytes = tracks.reduce((sum, track) => sum + track.fileSize, 0);
+  const cloud = useCloudOptional();
+  // "This device" storage counts only on-device songs; cloud tracks stream
+  // and are never downloaded into IndexedDB.
+  const localTracks = tracks.filter((track) => sourceOf(track) === 'local');
+  const audioBytes = localTracks.reduce((sum, track) => sum + track.fileSize, 0);
+  const cloudRows = cloud?.publicRows ?? [];
+  const cloudBytes = cloudRows.reduce((sum, row) => sum + row.file_size, 0);
+
+  const shareApp = async () => {
+    const url = appShareUrl();
+    const copied = await copyTextToClipboard(buildShareMessage(url));
+    if (copied) {
+      ui.toast({
+        variant: 'success',
+        title: 'Link copied',
+        description: 'Friends will see the shared cloud songs. Their own imports stay on their devices.',
+      });
+    } else {
+      ui.toast({
+        variant: 'error',
+        title: 'Copy failed',
+        description: `Send this link manually: ${url}`,
+      });
+    }
+  };
 
   const exportBackup = () => {
     const backup = buildBackup(tracks, playlists, settings);
@@ -233,15 +262,20 @@ export default function SettingsPage() {
         </div>
       </Section>
 
-      <Section title="Storage" description="Your audio is saved in IndexedDB inside this browser." icon={<HardDrive size={16} />}>
-        <div className="rounded-xl border border-line bg-surface p-4">
+      <Section title="Storage" description="Songs on this device live in IndexedDB; the shared cloud library streams read-only." icon={<HardDrive size={16} />}>
+        <div className="space-y-5 py-1">
+          <div>
+            <h3 className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.08em] text-dim">
+              <HardDrive size={13} aria-hidden="true" /> This device
+            </h3>
+            <div className="rounded-xl border border-line bg-surface p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-[13px] font-medium text-ink">
                 {storageLoading ? 'Calculating…' : info?.supported ? `${formatBytes(info.usage)} used` : 'Storage estimate unavailable'}
               </p>
               <p className="mt-0.5 text-[11.5px] text-dim">
-                {tracks.length} songs · {formatBytes(audioBytes)} of audio
+                {localTracks.length} songs · {formatBytes(audioBytes)} of audio
                 {info?.quota ? ` · about ${formatBytes(Math.max(0, info.quota - info.usage))} free` : ''}
               </p>
             </div>
@@ -281,6 +315,46 @@ export default function SettingsPage() {
               Some browsers grant this automatically based on how often you use the app. Clearing site data or uninstalling the browser will always remove local music.
             </p>
           )}
+            </div>
+          </div>
+
+          <div>
+            <h3 className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.08em] text-dim">
+              <Cloud size={13} aria-hidden="true" /> Shared cloud
+            </h3>
+            <div className="rounded-xl border border-line bg-surface p-4">
+              {!cloud?.client ? (
+                <p className="text-[12px] leading-relaxed text-dim">
+                  No shared cloud library is configured on this device. Songs you import stay on this device only.
+                </p>
+              ) : cloud.publicStatus === 'loading' ? (
+                <p className="text-[12px] text-dim">Loading cloud library…</p>
+              ) : cloud.publicStatus === 'error' ? (
+                <p className="text-[12px] leading-relaxed text-dim">
+                  The cloud library couldn’t be loaded right now. Check your connection — songs on this device still work offline.
+                </p>
+              ) : (
+                <>
+                  <p className="text-[13px] font-medium text-ink">
+                    {cloudRows.length} {cloudRows.length === 1 ? 'song' : 'songs'} · {formatBytes(cloudBytes)} in the shared cloud
+                  </p>
+                  <p className="mt-0.5 text-[11.5px] leading-relaxed text-dim">
+                    Read-only: cloud songs stream over the network and aren’t stored in this browser. Likes and
+                    playlists you add for them are kept on this device only.
+                  </p>
+                </>
+              )}
+            </div>
+            <Row
+              title="Share this app"
+              description="Copy a link friends can open to hear the shared cloud songs."
+              action={
+                <button type="button" className="btn btn-ghost h-9 px-3 text-xs" onClick={() => void shareApp()}>
+                  <Share2 size={13} aria-hidden="true" /> Share this app
+                </button>
+              }
+            />
+          </div>
         </div>
       </Section>
 

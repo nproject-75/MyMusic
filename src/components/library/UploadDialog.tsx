@@ -275,7 +275,9 @@ export function UploadDialog() {
           ) : (
             <p className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-dim">
               <ShieldCheck size={13} className="text-emerald-400" aria-hidden="true" />
-              Files never leave this device — no uploads, no servers.
+              {isOwner
+                ? 'Files never leave this device — no uploads, no servers.'
+                : "Saved on this device only. Your friends can't see your local songs."}
             </p>
           )}
         </div>

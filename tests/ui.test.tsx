@@ -37,7 +37,7 @@ describe('application shell', () => {
     const importButtons = await screen.findAllByRole('button', { name: /import music/i });
     await user.click(importButtons[0]);
     expect(await screen.findByText('Drop audio files here')).toBeTruthy();
-    expect(screen.getByText(/files never leave this device/i)).toBeTruthy();
+    expect(screen.getByText(/saved on this device only\. your friends can't see your local songs/i)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /^close$/i }));
     await waitFor(() => expect(screen.queryByText('Drop audio files here')).toBeNull());
   });
