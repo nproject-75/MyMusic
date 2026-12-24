@@ -11,15 +11,19 @@ project, their uploads become a **public, read-only catalogue** that friends can
 (and optionally download for offline listening) straight from the browser. With no cloud
 configured at all, MyMusic is a fully local app.
 
-![MyMusic home screen](docs/screenshots/home.png)
+![MyMusic home screen](docs/screenshots/home.webp)
 
 ## Screenshots
 
-| Library (cloud + device unified) | Now Playing |
-| --- | --- |
-| ![All Songs with cloud and device tracks](docs/screenshots/songs.png) | ![Now Playing view](docs/screenshots/now-playing.png) |
+Real captures of the app running with a mixed library — public cloud tracks and on-device imports side by side, each row/card carrying its source badge (cloud or device):
 
-<!-- Replace the two placeholder images above with real captures in docs/screenshots/. -->
+| All Songs — unified cloud + device library, source filter chips | Now Playing overlay with live visualizer |
+| --- | --- |
+| ![All Songs with All, Cloud and On this device filter chips and per-row source badges](docs/screenshots/songs.webp) | ![Now Playing overlay with animated visualizer bars and the Up next queue](docs/screenshots/now-playing.webp) |
+| Mobile (390px) with mini player | Albums grid |
+| ![Mobile All Songs layout with filter chips and the mini player bar](docs/screenshots/mobile.webp) | ![Albums grid with cloud and device source badges on the cards](docs/screenshots/albums.webp) |
+| Home in light theme | All Songs in light theme |
+| ![Home screen in the light theme](docs/screenshots/home-light.webp) | ![All Songs list in the light theme with source badges](docs/screenshots/songs-light.webp) |
 
 ## How it works (hybrid architecture)
 
