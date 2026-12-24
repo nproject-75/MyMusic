@@ -221,6 +221,12 @@ bucket).
    If you ever serve `dist/` without the SW, add a catch-all rewrite to
    `/index.html` yourself.
 
+> **Note (this repo's deployment):** a stray duplicate Vercel project named
+> `mymusic` may exist under a different team/workspace. It is not linked to
+> this repository and can be safely deleted. The canonical project is
+> **`my-music`** (git-linked to this repo, production branch `main`) — it is
+> the one serving the live app.
+
 ## 9. Deploy to Netlify
 
 1. Import the repo in [Netlify](https://app.netlify.com/start)
